@@ -1,0 +1,205 @@
+import "server-only";
+import { db } from "../db";
+import { isDemo } from "../env";
+import { getSettings, log, now, suppress, suppressionReason } from "../core";
+import { mergeVars } from "../merge";
+import { instantly } from "../integrations/instantly";
+import { firstMessageAt } from "./linkedin";
+import { PROGRESS_STAGES, stagesFor, type Channel, type Enrollment, type Lead, type Stage } from "../types";
+
+export interface Outcome {
+  done: number;
+  skipped: { name: string; reason: string }[];
+}
+const nameOf = (l: Lead) => `${l.first_name} ${l.last_name}`.trim() || l.email || "Lead";
+
+/** "Send to automation": puts leads in the Ready column. Nothing is contacted yet. */
+export async function enroll(leadIds: string[], channel: Channel, campaignId: string | null, actor: string): Promise<Outcome> {
+  if (channel === "email" && !(campaignId && (await db().get("campaigns", { id: campaignId })))) throw new Error("Choose an email campaign.");
+  const campaign_id = channel === "email" ? campaignId : null;
+  const leads = await db().list("leads", { id: leadIds });
+  const existing = await db().list("enrollments", { lead_id: leadIds, channel });
+  const out: Outcome = { done: 0, skipped: [] };
+  const rows: Partial<Enrollment>[] = [];
+  for (const lead of leads) {
+    const reason =
+      existing.some((e) => e.lead_id === lead.id) ? "already in the automation board"
+      : channel === "email" && !lead.email ? "no email address"
+      : channel === "email" && lead.email_status === "invalid" ? "email is invalid"
+      : channel === "email" && lead.email_status === "risky" ? "risky email: use LinkedIn only"
+      : channel === "email" && lead.bucket === 1 ? "past contact: email personally, not through Instantly"
+      : channel === "linkedin" && !lead.public_identifier && !lead.provider_id ? "no LinkedIn profile"
+      : await suppressionReason(lead);
+    if (reason) {
+      out.skipped.push({ name: nameOf(lead), reason });
+      continue;
+    }
+    rows.push({
+      lead_id: lead.id, channel, campaign_id, stage: "ready", state: "active", step: 0, next_action_at: null,
+      account_id: null, external_id: null, chat_id: null, connection_status: "none", retries: 0, last_error: null,
+      last_activity_at: now(), created_at: now(),
+    });
+  }
+  await db().insert("enrollments", rows);
+  out.done = rows.length;
+  if (rows.length) await log(actor, "automation.queued", campaign_id ? "campaign" : "channel", campaign_id ?? channel, `${rows.length} lead(s) ready on ${channel}`);
+  return out;
+}
+
+/** The human action that actually starts outreach for Ready cards. */
+export async function startAutomation(enrollmentIds: string[], actor: string): Promise<Outcome> {
+  const settings = await getSettings();
+  if (settings.sending_paused) throw new Error("All sending is paused. A super admin can resume it in Settings.");
+  const ready = await db().list("enrollments", { id: enrollmentIds, stage: "ready", state: "active" });
+  const out: Outcome = { done: 0, skipped: [] };
+  if (!ready.length) return out;
+
+  const campaigns = new Map((await db().list("campaigns")).map((c) => [c.id, c]));
+  const all = await db().list("enrollments");
+  const leads = new Map((await db().list("leads")).map((l) => [l.id, l]));
+  const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
+  const perCompany = new Map<string, Set<string>>();
+  for (const e of all) {
+    const l = leads.get(e.lead_id);
+    if (e.stage !== "ready" && e.created_at >= weekAgo && l?.company_domain)
+      perCompany.set(l.company_domain, (perCompany.get(l.company_domain) ?? new Set()).add(l.id));
+  }
+
+  const approved: Enrollment[] = [];
+  for (const e of ready) {
+    const lead = leads.get(e.lead_id)!;
+    const campaign = e.campaign_id ? campaigns.get(e.campaign_id) : undefined;
+    const group = perCompany.get(lead.company_domain) ?? new Set<string>();
+    const otherCampaign = all.some((o) => o.lead_id === e.lead_id && o.id !== e.id && o.stage !== "ready" && o.state === "active" && Boolean(o.campaign_id && e.campaign_id && o.campaign_id !== e.campaign_id));
+    const blocked =
+      e.channel === "linkedin"
+        ? !settings.linkedin_sequence_approved ? "approve the LinkedIn messages first (LinkedIn messages page)" : null
+        : !campaign ? "no campaign on this card"
+        : campaign.status === "draft" ? `campaign ${campaign.code} is not approved yet`
+        : campaign.status === "paused" ? `campaign ${campaign.code} is paused`
+        : !campaign.instantly_campaign_id ? `campaign ${campaign.code} is not synced to Instantly`
+        : !settings.postal_address ? "add the postal address in Settings (required by CASL / CAN-SPAM)"
+        : null;
+    const reason =
+      (await suppressionReason(lead)) ??
+      blocked ??
+      (otherCampaign ? "already in an active sequence for another campaign"
+      : lead.company_domain && !group.has(lead.id) && group.size >= settings.max_per_company_week ? `limit of ${settings.max_per_company_week} people per company this week`
+      : null);
+    if (reason) {
+      out.skipped.push({ name: nameOf(lead), reason });
+      continue;
+    }
+    if (lead.company_domain) perCompany.set(lead.company_domain, group.add(lead.id));
+    approved.push(e);
+  }
+
+  // Email: hand the leads to the matching Instantly campaign, which owns the schedule.
+  const byCampaign = new Map<string, Enrollment[]>();
+  approved.filter((e) => e.channel === "email").forEach((e) => byCampaign.set(e.campaign_id!, [...(byCampaign.get(e.campaign_id!) ?? []), e]));
+  for (const [campaignId, group] of byCampaign) {
+    const campaign = campaigns.get(campaignId)!;
+    try {
+      let created: { index: number; id: string }[] = [];
+      if (!isDemo) {
+        const payload = group.map((e) => {
+          const lead = leads.get(e.lead_id)!;
+          const v = mergeVars(lead, campaign, settings);
+          return {
+            email: lead.email,
+            first_name: v.first_name,
+            last_name: lead.last_name,
+            company_name: v.company,
+            job_title: lead.title,
+            custom_variables: { hook: v.hook, sector: v.sector, code: v.code, city_or_region: v.city_or_region, booking_link: v.booking_link },
+          };
+        });
+        for (let i = 0; i < payload.length; i += 1000) {
+          const res = await instantly.addLeads(campaign.instantly_campaign_id!, payload.slice(i, i + 1000));
+          created = created.concat((res.created_leads ?? []).map((c) => ({ ...c, index: c.index + i })));
+        }
+        await instantly.activate(campaign.instantly_campaign_id!);
+      }
+      for (const [i, e] of group.entries()) {
+        await db().update("enrollments", { id: e.id }, {
+          stage: "started", external_id: created.find((c) => c.index === i)?.id ?? null, last_error: null, last_activity_at: now(),
+        });
+        out.done++;
+      }
+      await db().update("campaigns", { id: campaignId }, { status: "active" });
+      await log(actor, "automation.started", "campaign", campaignId, `${group.length} email lead(s)`);
+    } catch (err) {
+      group.forEach((e) => out.skipped.push({ name: nameOf(leads.get(e.lead_id)!), reason: (err as Error).message }));
+    }
+  }
+
+  // LinkedIn: queued for the paced runner (or the manual task list).
+  const linkedin = approved.filter((x) => x.channel === "linkedin");
+  for (const e of linkedin) {
+    await db().update("enrollments", { id: e.id }, { stage: "started", next_action_at: now(), last_activity_at: now() });
+    out.done++;
+  }
+  if (linkedin.length) await log(actor, "automation.started", "channel", "linkedin", `${linkedin.length} LinkedIn lead(s) queued`);
+  return out;
+}
+
+/** Stops every running sequence for a person (reply on either channel, DND, opt-out). */
+export async function stopSequences(leadId: string) {
+  const list = await db().list("enrollments", { lead_id: leadId, state: "active" });
+  for (const e of list) {
+    if (e.channel === "email" && e.external_id && !isDemo) {
+      try {
+        await instantly.deleteLead(e.external_id);
+      } catch (err) {
+        await log("system", "instantly.stop_failed", "lead", leadId, (err as Error).message);
+      }
+    }
+    await db().update("enrollments", { id: e.id }, { state: "stopped", next_action_at: null });
+  }
+}
+
+export async function markDoNotContact(lead: Lead, reason: string, actor: string) {
+  if (lead.email) await suppress("email", lead.email, reason);
+  if (lead.public_identifier) await suppress("linkedin", lead.public_identifier, reason);
+  await stopSequences(lead.id);
+  await db().update("enrollments", { lead_id: lead.id }, { stage: "dnd", state: "stopped", last_activity_at: now() });
+  const drafts = await db().list("drafts", { lead_id: lead.id, status: ["pending", "failed"] });
+  if (drafts.length) await db().update("drafts", { id: drafts.map((d) => d.id) }, { status: "rejected", decided_by: actor });
+  await log(actor, "lead.do_not_contact", "lead", lead.id, reason);
+}
+
+export async function moveStage(enrollmentId: string, stage: Stage, actor: string) {
+  const e = await db().get("enrollments", { id: enrollmentId });
+  if (!e) throw new Error("Card not found.");
+  if (e.stage === stage) return;
+  if (e.stage === "dnd") throw new Error("This person is on do-not-contact. Remove them from that list first.");
+  if (stage === "dnd") {
+    const lead = await db().get("leads", { id: e.lead_id });
+    if (lead) await markDoNotContact(lead, "marked do not disturb", actor);
+    return;
+  }
+  if (stage === "ready") throw new Error("A started sequence cannot go back to Ready.");
+  if (stage === "started") throw new Error("Use Start automation to start a sequence.");
+  if (!stagesFor(e.channel).some((s) => s.id === stage)) throw new Error("That column is not on this board.");
+
+  let patch: Partial<Enrollment> = { stage };
+  if (stage === "declined") {
+    // Only LinkedIn ends here; the email sequence is not affected.
+    patch = { stage, connection_status: "declined", state: "stopped", next_action_at: null };
+  } else if (PROGRESS_STAGES.includes(stage)) {
+    if (e.stage === "ready") throw new Error("Use Start automation first.");
+    if (e.channel === "linkedin") {
+      // Keep the runner in step with the card, so it never repeats what was done by hand.
+      const done = stage === "followup_sent" ? 3 : stage === "message_sent" ? 2 : 1;
+      patch = { stage, step: Math.max(e.step, done), connection_status: stage === "request_sent" ? "pending" : "accepted" };
+      if (e.stage === "declined") patch.state = "active";
+      if (stage === "request_sent") patch.next_action_at = null;
+      else if (stage === "accepted" && (patch.state ?? e.state) === "active") patch.next_action_at = firstMessageAt();
+    }
+  } else {
+    await stopSequences(e.lead_id);
+    patch.state = "stopped";
+  }
+  await db().update("enrollments", { id: e.id }, { ...patch, last_activity_at: now() });
+  await log(actor, "lead.stage", "lead", e.lead_id, `${e.stage} → ${stage}`);
+}

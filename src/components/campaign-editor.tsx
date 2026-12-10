@@ -1,0 +1,128 @@
+"use client";
+
+import { useState } from "react";
+import { Check, CloudUpload, Pause, Play, Plus, Save, Trash2 } from "lucide-react";
+import { ActionButton, Field, Spinner, useAction } from "./client";
+import { campaignAction, saveCampaign } from "@/lib/actions/workspace";
+import { mergeVars } from "@/lib/merge";
+import type { Campaign, Lead, Settings } from "@/lib/types";
+
+const FIELDS = ["first_name", "company", "hook", "city_or_region", "sector", "code", "booking_link", "sender_signature", "service", "campaign_one_liner", "proof_line"];
+const fill = (t: string, v: Record<string, string>) => t.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k) => v[k] ?? "").replace(/\n{3,}/g, "\n\n");
+
+export function CampaignEditor({ initial, mailboxes, settings, sample, issues, canEdit }: {
+  initial: Campaign; mailboxes: { external_id: string; name: string }[]; settings: Settings; sample: Lead | null; issues: string[]; canEdit: boolean;
+}) {
+  const [c, setC] = useState(initial);
+  const [step, setStep] = useState(0);
+  const [dirty, setDirty] = useState(false);
+  const { run, pending } = useAction();
+  const set = (patch: Partial<Campaign>) => { setC((x) => ({ ...x, ...patch })); setDirty(true); };
+
+  const touches = c.steps;
+  const index = Math.min(step, touches.length - 1);
+  const current = touches[index];
+  const vars: Record<string, string> = sample ? mergeVars(sample, c, settings) : {};
+
+  const update = (patch: { day?: number; body?: string }) => set({ steps: c.steps.map((s, i) => (i === index ? { ...s, ...patch } : s)) });
+  function addStep() {
+    set({ steps: [...c.steps, { day: (touches.at(-1)?.day ?? 0) + 5, subject: "", body: "Hi {{first_name}},\n\n\n\n{{sender_signature}}" }] });
+    setStep(touches.length);
+  }
+  function removeStep() {
+    set({ steps: c.steps.filter((_, i) => i !== index) });
+    setStep(Math.max(0, index - 1));
+  }
+
+  const label = (i: number) => `Email ${i + 1}`;
+
+  return (
+    <div className="space-y-4">
+      {canEdit && (
+        <div className="glass flex flex-wrap items-center gap-2 p-3">
+          <button className="btn-primary" disabled={pending || !dirty} onClick={() => run(() => saveCampaign(c.id, c), () => setDirty(false))}>{pending ? <Spinner /> : <Save size={14} />} Save changes</button>
+          {initial.status === "draft" && <ActionButton disabled={dirty} action={() => campaignAction(c.id, "approve")} confirm="Approve this campaign's copy and sequence?"><Check size={14} /> Approve</ActionButton>}
+          <ActionButton disabled={dirty} action={() => campaignAction(c.id, "sync")}><CloudUpload size={14} /> Sync to Instantly</ActionButton>
+          {initial.status === "active" && <ActionButton action={() => campaignAction(c.id, "pause")}><Pause size={14} /> Pause</ActionButton>}
+          {initial.status === "paused" && <ActionButton action={() => campaignAction(c.id, "activate")}><Play size={14} /> Resume</ActionButton>}
+          {dirty && <span className="text-xs font-semibold text-amber-700">Unsaved changes</span>}
+        </div>
+      )}
+      {issues.length > 0 && (
+        <ul className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-900">
+          <li className="font-semibold">Before this campaign can launch:</li>
+          {issues.map((i) => <li key={i}>• {i}</li>)}
+        </ul>
+      )}
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <fieldset disabled={!canEdit} className="glass min-w-0 p-4">
+          <div className="mb-3 flex flex-wrap items-center gap-1.5">
+            {touches.map((t, i) => (
+              <button type="button" key={i} onClick={() => setStep(i)} className={`btn btn-sm ${i === index ? "bg-brand-600 text-white" : "border border-brand-200 bg-white/60 text-brand-700"}`}>
+                {label(i)} <span className="opacity-70">day {t.day}</span>
+              </button>
+            ))}
+            <button type="button" className="btn btn-sm text-brand-600" onClick={addStep}><Plus size={13} /> Step</button>
+          </div>
+
+          {index === 0 && (
+            <div className="mb-3 space-y-2">
+              <span className="label">Subject lines (two or more are A/B tested)</span>
+              {[...c.subjects, ...(c.subjects.length < 2 ? [""] : [])].map((s, i) => (
+                <input key={i} className="input" value={s} onChange={(e) => { const next = [...c.subjects]; next[i] = e.target.value; set({ subjects: next }); }} placeholder={`Subject ${i + 1}`} />
+              ))}
+            </div>
+          )}
+          {index > 0 && <p className="mb-2 text-xs text-muted">Sent as a reply in the email 1 thread (&quot;Re:&quot;).</p>}
+
+          {current && (
+            <>
+              {index > 0 && (
+                <div className="mb-2 w-32"><Field label="Send on day"><input className="input" type="number" min={1} value={current.day} onChange={(e) => update({ day: Number(e.target.value) })} /></Field></div>
+              )}
+              <textarea className="input min-h-80 font-mono !text-[13px] leading-relaxed" value={current.body} onChange={(e) => update({ body: e.target.value })} aria-label={label(index)} />
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                <span>{current.body.replace(/\{\{.*?\}\}/g, "x").split(/\s+/).filter(Boolean).length} words</span>
+                {c.steps.length > 1 && <button type="button" className="text-red-600" onClick={removeStep}><Trash2 size={12} className="inline" /> Remove step</button>}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1">
+                {FIELDS.map((f) => <button type="button" key={f} className="rounded-md border border-brand-200 bg-white/60 px-1.5 py-0.5 font-mono text-[11px] text-brand-700" onClick={() => update({ body: `${current.body}{{${f}}}` })}>{`{{${f}}}`}</button>)}
+              </div>
+            </>
+          )}
+        </fieldset>
+
+        <div className="glass min-w-0 p-4">
+          <h2 className="mb-2 font-semibold">Preview {sample && <span className="text-sm font-normal text-muted">for {sample.first_name} at {sample.company}</span>}</h2>
+          <div className="rounded-xl border border-white bg-white p-4 text-sm">
+            {index === 0 && <p className="mb-3 border-b border-brand-100 pb-2 font-semibold">{fill(c.subjects[0] ?? "", vars)}</p>}
+            <p className="leading-relaxed whitespace-pre-wrap">{current ? fill(current.body, vars) : ""}</p>
+          </div>
+        </div>
+      </div>
+
+      <fieldset disabled={!canEdit} className="glass grid gap-3 p-4 md:grid-cols-2">
+        <h2 className="font-semibold md:col-span-2">Campaign settings</h2>
+        <Field label="Name"><input className="input" value={c.name} onChange={(e) => set({ name: e.target.value })} /></Field>
+        <Field label="Tracking name" hint="Service_Audience_Region_Version. Locked after approval."><input className="input" value={c.tracking_name} disabled={initial.status !== "draft"} onChange={(e) => set({ tracking_name: e.target.value })} /></Field>
+        <Field label="Audience"><input className="input" value={c.audience} onChange={(e) => set({ audience: e.target.value })} /></Field>
+        <Field label="Default first line" hint="Used when a lead has no personal hook."><input className="input" value={c.default_hook} onChange={(e) => set({ default_hook: e.target.value })} /></Field>
+        <Field label="Default sector"><input className="input" value={c.sector_default} onChange={(e) => set({ sector_default: e.target.value })} /></Field>
+        <Field label="Default building code"><input className="input" value={c.code_default} onChange={(e) => set({ code_default: e.target.value })} /></Field>
+        <Field label="LinkedIn follow-up line" hint="Fills {{proof_line}} for people matched to this service."><input className="input" value={c.proof_line} onChange={(e) => set({ proof_line: e.target.value })} /></Field>
+        <Field label="Daily limit for this campaign" hint={`Workspace limit: ${settings.email_daily_limit}`}><input className="input" type="number" min={1} max={100} value={c.daily_limit} onChange={(e) => set({ daily_limit: Number(e.target.value) })} /></Field>
+            <div>
+              <span className="label">Sending mailboxes (from Instantly)</span>
+              {!mailboxes.length && <p className="text-sm text-muted">None yet. Sync accounts on the Accounts page.</p>}
+              {mailboxes.map((m) => (
+                <label key={m.external_id} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={c.sender_emails.includes(m.external_id)} onChange={(e) => set({ sender_emails: e.target.checked ? [...c.sender_emails, m.external_id] : c.sender_emails.filter((x) => x !== m.external_id) })} />
+                  {m.external_id} <span className="text-muted">{m.name}</span>
+                </label>
+              ))}
+            </div>
+      </fieldset>
+    </div>
+  );
+}

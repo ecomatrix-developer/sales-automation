@@ -1,0 +1,25 @@
+-- Run once in the Supabase SQL editor AFTER deploying to Vercel.
+-- Replace YOUR_APP_URL and YOUR_CRON_SECRET (same value as the CRON_SECRET env var).
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+
+select cron.schedule('outreach-linkedin', '*/5 * * * *', $$
+  select net.http_get('https://YOUR_APP_URL/api/cron/linkedin',
+    headers := '{"Authorization":"Bearer YOUR_CRON_SECRET"}'::jsonb, timeout_milliseconds := 55000);
+$$);
+
+select cron.schedule('outreach-sync', '*/10 * * * *', $$
+  select net.http_get('https://YOUR_APP_URL/api/cron/sync',
+    headers := '{"Authorization":"Bearer YOUR_CRON_SECRET"}'::jsonb, timeout_milliseconds := 55000);
+$$);
+
+select cron.schedule('outreach-guardrails', '0 12 * * *', $$
+  select net.http_get('https://YOUR_APP_URL/api/cron/guardrails',
+    headers := '{"Authorization":"Bearer YOUR_CRON_SECRET"}'::jsonb, timeout_milliseconds := 55000);
+$$);
+
+-- Keeps a lead search moving after the browser tab is closed.
+select cron.schedule('outreach-leadgen', '* * * * *', $$
+  select net.http_get('https://YOUR_APP_URL/api/cron/leadgen',
+    headers := '{"Authorization":"Bearer YOUR_CRON_SECRET"}'::jsonb, timeout_milliseconds := 55000);
+$$);

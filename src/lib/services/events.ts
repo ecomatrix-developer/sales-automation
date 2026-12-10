@@ -1,0 +1,175 @@
+import "server-only";
+import { checkInvitations } from "./linkedin";
+import { timingSafeEqual } from "node:crypto";
+import { db, UniqueViolation } from "../db";
+import { env } from "../env";
+import { getSettings, log, now, suppress } from "../core";
+import { instantly, type InstantlyEmail } from "../integrations/instantly";
+import { emailShell, esc, mailReady, sendMail } from "../integrations/mailer";
+import { ingestInbound } from "./replies";
+import { markDoNotContact, stopSequences } from "./automation";
+import { pauseEverything } from "./campaigns";
+
+export function secretMatches(given: string | null, expected: string) {
+  if (!given || !expected) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** Stores the raw event once; returns false for a redelivery that already succeeded. */
+export async function recordEvent(provider: string, eventKey: string, payload: unknown) {
+  try {
+    await db().insert("webhook_events", [{ provider, event_key: eventKey, payload, error: null, created_at: now() }]);
+    return true;
+  } catch (e) {
+    if (!(e instanceof UniqueViolation)) throw e;
+    const prior = await db().get("webhook_events", { event_key: eventKey });
+    return Boolean(prior?.error);
+  }
+}
+
+const stripQuoted = (t: string) => t.split(/\n(?:On .+wrote:|-{2,}\s*Original Message|From: .+)\s*\n?/i)[0].trim() || t.trim();
+const htmlToText = (h: string) => h.replace(/<br\s*\/?>|<\/p>|<\/div>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&");
+
+export async function ingestInstantlyEmail(m: InstantlyEmail) {
+  const from = (m.from_address_email || m.lead || "").toLowerCase();
+  if (!from || from === m.eaccount?.toLowerCase()) return;
+  await ingestInbound({
+    channel: "email",
+    externalId: m.id,
+    email: (m.lead || from).toLowerCase(),
+    subject: m.subject,
+    text: stripQuoted(m.body?.text || htmlToText(m.body?.html || "")),
+    threadRef: m.thread_id,
+    accountRef: m.eaccount,
+  });
+}
+
+export interface InstantlyEvent {
+  event_type: string;
+  timestamp?: string;
+  lead_email?: string;
+  email?: string;
+  email_id?: string;
+  email_account?: string;
+  campaign_id?: string;
+}
+
+export async function handleInstantlyEvent(ev: InstantlyEvent) {
+  const email = (ev.lead_email || ev.email || "").toLowerCase();
+  const lead = email ? await db().get("leads", { email }) : null;
+  const enrollment = lead ? await db().get("enrollments", { lead_id: lead.id, channel: "email" }) : null;
+
+  switch (ev.event_type) {
+    case "email_sent":
+      if (enrollment && ["started", "contacted"].includes(enrollment.stage)) {
+        await db().update("enrollments", { id: enrollment.id }, { stage: "contacted", step: enrollment.step + 1, last_activity_at: now() });
+        await log("system", "email.sent", "lead", lead!.id, ev.email_account ?? "");
+      }
+      break;
+    case "reply_received":
+      // The webhook carries a summary; fetch the stored email so the reply can be threaded.
+      await syncInbox();
+      break;
+    case "email_bounced":
+      if (lead) {
+        await db().update("leads", { id: lead.id }, { email_status: "invalid" });
+        await suppress("email", email, "bounced");
+        await stopSequences(lead.id);
+        await log("system", "email.bounced", "lead", lead.id);
+        await checkBounceRate();
+      }
+      break;
+    case "lead_unsubscribed":
+      if (lead) await markDoNotContact(lead, "unsubscribed", "system");
+      break;
+    case "lead_meeting_booked":
+      if (enrollment) await db().update("enrollments", { id: enrollment.id }, { stage: "meeting", state: "stopped", last_activity_at: now() });
+      break;
+    case "campaign_completed":
+      break;
+    case "account_error":
+      await alert("A sending mailbox reported an error", `Mailbox ${ev.email_account ?? "unknown"} has a problem in Instantly.`);
+      break;
+  }
+}
+
+/** Picks up replies and brand-new inbound mail from the Instantly unibox. */
+export async function syncInbox() {
+  const { items } = await instantly.listReceived(30);
+  for (const m of [...(items ?? [])].reverse()) await ingestInstantlyEmail(m);
+}
+
+/**
+ * Sent, bounced and unsubscribed status read straight from Instantly. Webhooks need the
+ * Hypergrowth plan, so on Growth this polling is what keeps the board accurate.
+ */
+export async function syncCampaignLeads() {
+  const campaigns = (await db().list("campaigns", { status: "active" })).filter((c) => c.instantly_campaign_id);
+  let updated = 0;
+  for (const campaign of campaigns) {
+    const open = await db().list("enrollments", { campaign_id: campaign.id, channel: "email", state: "active" });
+    if (!open.length) continue;
+    const leads = await db().list("leads", { id: open.map((e) => e.lead_id) });
+    const byEmail = new Map(open.map((e) => [leads.find((l) => l.id === e.lead_id)?.email, e]));
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const res = await instantly.listLeads({ campaign: campaign.instantly_campaign_id!, starting_after: cursor });
+      for (const item of res.items ?? []) {
+        const email = item.email?.toLowerCase();
+        const e = email ? byEmail.get(email) : undefined;
+        if (!e || e.stage === "ready") continue;
+        const type =
+          item.status === -1 ? "email_bounced"
+          : item.status === -2 ? "lead_unsubscribed"
+          : item.timestamp_last_contact && Date.parse(item.timestamp_last_contact) > Date.parse(e.last_activity_at) ? "email_sent"
+          : null;
+        if (!type) continue;
+        await handleInstantlyEvent({ event_type: type, lead_email: email });
+        updated++;
+      }
+      cursor = res.next_starting_after;
+      if (!cursor) break;
+    }
+  }
+  return updated;
+}
+
+export async function alert(subject: string, text: string) {
+  const s = await getSettings();
+  await log("system", "alert", "workspace", null, `${subject}: ${text}`);
+  if (!mailReady() || !s.owner_email) return;
+  await sendMail(s.owner_email, subject, emailShell(subject, `<p style="font-size:14px">${esc(text)}</p><p><a href="${env.appUrl}/dashboard">Open the dashboard</a></p>`));
+}
+
+export async function bounceStats() {
+  const since = new Date(Date.now() - 7 * 86400_000).toISOString();
+  const recent = (await db().list("activity", { action: ["email.sent", "email.bounced"] }, { orderBy: "created_at", desc: true, limit: 5000 })).filter((a) => a.created_at >= since);
+  const bounced = recent.filter((a) => a.action === "email.bounced").length;
+  const sent = recent.length - bounced;
+  return { sent, bounced, rate: sent ? (bounced / sent) * 100 : 0 };
+}
+
+/** Auto-pause above the bounce threshold (needs a minimum sample so one bounce is not 100%). */
+export async function checkBounceRate() {
+  const s = await getSettings();
+  if (s.sending_paused) return;
+  const { sent, bounced, rate } = await bounceStats();
+  if (bounced >= 2 && sent >= 20 && rate > s.bounce_threshold) {
+    await pauseEverything("system", `bounce rate ${rate.toFixed(1)}%`);
+    await alert("All sending paused", `Bounce rate over the last 7 days is ${rate.toFixed(1)}% (${bounced} of ${sent}).`);
+  }
+}
+
+export async function runGuardrails() {
+  await checkBounceRate();
+  await checkInvitations();
+  const old = new Date(Date.now() - 21 * 86400_000).toISOString();
+  const pending = (await db().list("enrollments", { channel: "linkedin", connection_status: "pending" })).filter((e) => e.last_activity_at < old);
+  for (const e of pending) await db().update("enrollments", { id: e.id }, { state: "stopped", last_error: "Invitation pending for more than 21 days" });
+  const stuck = await db().list("drafts", { status: "sending" });
+  for (const d of stuck.filter((x) => x.created_at < new Date(Date.now() - 3600_000).toISOString()))
+    await db().update("drafts", { id: d.id, status: "sending" }, { status: "failed", error: "Sending was interrupted. Check the thread before retrying." });
+  return { stalePending: pending.length };
+}
