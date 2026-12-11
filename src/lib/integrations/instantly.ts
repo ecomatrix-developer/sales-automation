@@ -141,7 +141,8 @@ export const instantly = {
   verificationStatus: (email: string) => call<InstantlyVerification>("GET", `/email-verification/${encodeURIComponent(email)}`),
   reply: (p: { reply_to_uuid: string; eaccount: string; subject: string; body: { text: string; html: string } }) =>
     call<InstantlyEmail>("POST", "/emails/reply", p),
-  listReceived: (limit = 50) => call<{ items: InstantlyEmail[] }>("GET", `/emails?email_type=received&limit=${limit}`),
+  /** Without emode_all, mail that is not a campaign reply (Instantly's "Others") is left out. */
+  listReceived: (limit = 50) => call<{ items: InstantlyEmail[] }>("GET", `/emails?email_type=received&mode=emode_all&limit=${limit}`),
   previewSearch: (search_filters: Record<string, unknown>) =>
     call<{ number_of_leads: number; leads: { firstName?: string; lastName?: string; jobTitle?: string; location?: string; linkedIn?: string; companyName?: string }[] }>(
       "POST", "/supersearch-enrichment/preview-leads-from-supersearch", { search_filters }),

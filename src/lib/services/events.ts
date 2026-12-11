@@ -31,13 +31,31 @@ export async function recordEvent(provider: string, eventKey: string, payload: u
 const stripQuoted = (t: string) => t.split(/\n(?:On .+wrote:|-{2,}\s*Original Message|From: .+)\s*\n?/i)[0].trim() || t.trim();
 const htmlToText = (h: string) => h.replace(/<div><br\s*\/?><\/div>/gi, "\n").replace(/<br\s*\/?>|<\/p>|<\/div>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&");
 
+const MACHINE_SENDER = /no-?reply|do-?not-?reply|mailer-daemon|postmaster|newsletter|^(enews|news|notifications?|invitations|support|billing)@/;
+const PUBLIC_DOMAINS = ["gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com"];
+
+/**
+ * Whether mail from someone we have never contacted deserves a drafted answer. A mailbox
+ * also receives newsletters, security codes, colleagues and months-old mail.
+ */
+async function isNewEnquiry(m: InstantlyEmail, from: string) {
+  if (MACHINE_SENDER.test(from)) return false;
+  const domain = from.split("@")[1];
+  if (!PUBLIC_DOMAINS.includes(domain) && domain === m.eaccount?.split("@")[1]?.toLowerCase()) return false;
+  if (m.timestamp_email && Date.now() - Date.parse(m.timestamp_email) > 24 * 3600_000) return false;
+  // Pausing a mailbox in the app also stops it taking new enquiries.
+  return (await db().get("accounts", { channel: "email", external_id: m.eaccount }))?.status === "ok";
+}
+
 export async function ingestInstantlyEmail(m: InstantlyEmail) {
   const from = (m.from_address_email || m.lead || "").toLowerCase();
   if (!from || from === m.eaccount?.toLowerCase()) return;
+  const sender = (m.lead || from).toLowerCase();
+  if (!m.campaign_id && !(await db().get("leads", { email: sender })) && !(await isNewEnquiry(m, sender))) return;
   await ingestInbound({
     channel: "email",
     externalId: m.id,
-    email: (m.lead || from).toLowerCase(),
+    email: sender,
     subject: m.subject,
     text: stripQuoted(m.body?.text || htmlToText(m.body?.html || "")),
     threadRef: m.thread_id,
@@ -121,7 +139,7 @@ export async function syncSentEmails(address?: string) {
 
 /** Picks up replies and brand-new inbound mail from the Instantly unibox. */
 export async function syncInbox() {
-  const { items } = await instantly.listReceived(30);
+  const { items } = await instantly.listReceived(50);
   for (const m of [...(items ?? [])].reverse()) await ingestInstantlyEmail(m);
 }
 
