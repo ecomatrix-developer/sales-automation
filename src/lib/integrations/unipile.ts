@@ -96,14 +96,8 @@ export const unipile = {
     call<UnipileProfile>("GET", `/${p(accountId)}/users/${p(identifier)}?variant=linkedin_classic`),
   invite: (accountId: string, userId: string, message?: string) =>
     call("POST", `/${p(accountId)}/users/me/relation-requests`, { user_id: userId, ...(message ? { message } : {}) }),
-  sentInvitations: (accountId: string, cursor?: string) =>
-    call<Page<{ id: string; user?: UnipileUser }>>("GET", `/${p(accountId)}/users/me/relation-requests${query({ type: "sent", limit: 100, cursor })}`),
-  relations: (accountId: string, cursor?: string) =>
-    call<Page<{ id: string; user: UnipileUser }>>("GET", `/${p(accountId)}/users/me/relations${query({ limit: 100, cursor })}`),
 
-  chats: (accountId: string, cursor?: string) => call<Page<UnipileChat>>("GET", `/${p(accountId)}/chats${query({ limit: 50, cursor })}`),
   getChat: (accountId: string, chatId: string) => call<UnipileChat>("GET", `/${p(accountId)}/chats/${p(chatId)}`),
-  chatMessages: (accountId: string, chatId: string) => call<Page<UnipileMessage>>("GET", `/${p(accountId)}/chats/${p(chatId)}/messages?limit=20`),
   startChat: async (accountId: string, userId: string, text: string) => {
     const r = await call<{ chat_id: string; message_id?: string | string[] | null }>("POST", `/${p(accountId)}/inboxes/CLASSIC_PRIMARY/chats/send`, { users_ids: [userId], text });
     return { chat_id: r.chat_id, message_id: firstId(r.message_id) };

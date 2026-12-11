@@ -133,7 +133,7 @@ export async function setMailboxLimit(id: string, limit: number) {
 export async function registerWebhooks() {
   return run(async () => {
     const user = await live();
-    if (!env.appUrl.startsWith("https://")) throw new Error("Webhooks need a public https address. Until then the scheduled sync does the same job.");
+    if (!env.appUrl.startsWith("https://")) throw new Error("Webhooks need a public https address.");
     const done: string[] = [];
     let note = "";
     const status = integrationStatus();

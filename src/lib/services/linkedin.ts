@@ -5,7 +5,14 @@ import { getSettings, log, now, render, suppressionReason } from "../core";
 import { mergeVars, serviceFor } from "../merge";
 import { inWindow } from "../schedule";
 import { unipile, UnipileError } from "../integrations/unipile";
+import { alert } from "./events";
 import type { Account, Campaign, Enrollment, Lead, Message, Settings, Stage } from "../types";
+
+/** Optional slow start for a newly connected account: 3 a day in week one, 5 in week two. */
+export function warmupCap(connectedAt: string) {
+  const days = (Date.now() - Date.parse(connectedAt)) / 86400_000;
+  return days < 7 ? 3 : days < 14 ? 5 : Infinity;
+}
 
 /** Same account + date always gives the same cap, and never repeats yesterday's. */
 export function dailyCap(accountId: string, date: string, min: number, max: number, previous: number | null) {
@@ -82,7 +89,8 @@ export async function advance(e: Enrollment, lead: Lead, action: NextAction, ext
 
 /**
  * Called by cron every few minutes. Each account does at most one action per run and
- * then rests 3-8 minutes, which keeps the pace human without long-running functions.
+ * then rests for the gap chosen in Settings, which keeps the pace human without long-running functions.
+ * The only LinkedIn calls made here are for the one person being contacted.
  */
 export async function runLinkedin() {
   const s = await getSettings();
@@ -110,7 +118,9 @@ export async function runLinkedin() {
     const e = due.find((x) => {
       if (claimed.has(x.id)) return false;
       if (x.account_id && x.account_id !== account.id) return false;
-      return x.step === 0 ? fresh.invites_today < (fresh.daily_cap ?? 0) : fresh.messages_today < 80;
+      return x.step === 0
+        ? fresh.invites_today < Math.min(fresh.daily_cap ?? 0, s.linkedin_warmup ? warmupCap(account.created_at) : Infinity)
+        : fresh.messages_today < s.linkedin_messages_per_day;
     });
     if (!e) continue;
     claimed.add(e.id);
@@ -118,6 +128,9 @@ export async function runLinkedin() {
     // Claim the row so an overlapping run cannot act on it too.
     const [mine] = await db().update("enrollments", { id: e.id, next_action_at: e.next_action_at }, { next_action_at: new Date(Date.now() + 15 * 60_000).toISOString(), account_id: account.id });
     if (!mine) continue;
+    // Rest the account whatever happens next.
+    const gap = (s.linkedin_gap_min + Math.random() * (s.linkedin_gap_max - s.linkedin_gap_min)) * 60_000;
+    await db().update("accounts", { id: account.id }, { next_send_after: new Date(Date.now() + gap).toISOString() });
 
     const lead = await db().get("leads", { id: e.lead_id });
     if (!lead) continue;
@@ -135,19 +148,17 @@ export async function runLinkedin() {
       let extra: { chatId?: string; messageId?: string; accountRef?: string } = { accountRef: account.external_id };
       if (!isDemo) {
         let providerId = lead.provider_id;
-        // An invite needs a fresh look, because LinkedIn accepts invites to existing connections.
-        const profile = !providerId || action.type === "invite"
-          ? await unipile.getProfile(account.external_id, providerId ?? lead.public_identifier!)
-          : null;
-        if (profile && profile.id !== providerId) {
+        // One profile lookup per person, ever: only to learn the id LinkedIn needs for sending.
+        if (!providerId) {
+          const profile = await unipile.getProfile(account.external_id, lead.public_identifier!);
           providerId = profile.id;
           await db().update("leads", { id: lead.id }, { provider_id: providerId });
-        }
-        if (action.type === "invite") {
-          if (profile?.specifics?.network_distance === "FIRST_DEGREE") {
+          if (action.type === "invite" && profile.specifics?.network_distance === "FIRST_DEGREE") {
             await markAccepted({ ...e, account_id: account.id });
             continue;
           }
+        }
+        if (action.type === "invite") {
           await invite(account.external_id, providerId!, action.text);
         } else if (e.chat_id) extra = { ...extra, messageId: (await unipile.sendInChat(account.external_id, e.chat_id, action.text)).message_id };
         else {
@@ -162,11 +173,30 @@ export async function runLinkedin() {
     } catch (err) {
       await log("system", "linkedin.failed", "lead", lead.id, (err as Error).message);
       const type = err instanceof UnipileError ? err.type : "";
-      if (["provider/usage_limit_reached", "provider/too_many_requests", "api/too_many_requests"].includes(type)) {
-        // LinkedIn's limit, not this person's fault: rest the account for a day.
-        const tomorrow = new Date(Date.now() + 24 * 3600_000).toISOString();
-        await db().update("enrollments", { id: e.id }, { next_action_at: tomorrow, last_error: (err as Error).message.slice(0, 300) });
-        await db().update("accounts", { id: account.id }, { next_send_after: tomorrow });
+      const status = err instanceof UnipileError ? err.status : 0;
+      const message = (err as Error).message.slice(0, 300);
+      // The person goes back in the queue untouched: the problem is the account, not them.
+      const requeue = (at: string | null) => db().update("enrollments", { id: e.id }, { next_action_at: at, account_id: e.account_id, last_error: message });
+      const rest = async (days: number) => {
+        const until = new Date(Date.now() + days * 86400_000).toISOString();
+        await requeue(until);
+        await db().update("accounts", { id: account.id }, { next_send_after: until });
+      };
+      // Our own provider's speed limit: LinkedIn never saw the request.
+      if (type === "api/too_many_requests") {
+        await rest(1);
+        continue;
+      }
+      // Signed out, blocked, limited or throttled. Whether to stop is the user's setting.
+      if (type === "provider/usage_limit_reached" || status === 401 || status === 403 || status === 429 || /restrict|checkpoint/i.test(message)) {
+        if (!s.linkedin_auto_stop) {
+          await rest(1);
+          await alert("LinkedIn refused an action", `${account.name}: ${message}. It will try again tomorrow. To stop it, untick "Use for sending" on the Accounts page.`);
+          continue;
+        }
+        await requeue(e.next_action_at);
+        await db().update("accounts", { id: account.id }, status === 401 ? { status: "disconnected" } : { enabled: false });
+        await alert("LinkedIn sending stopped for safety", `${account.name}: ${message}. Nothing more will be sent from it until you ${status === 401 ? "press Reconnect" : 'tick "Use for sending" again'} on the Accounts page. Check the account on linkedin.com first.`);
         continue;
       }
       if (action.type === "invite" && type === "provider/conflict") {
@@ -176,13 +206,11 @@ export async function runLinkedin() {
       // "Unprocessable" means LinkedIn will not take this person for now, so retrying is pointless.
       const retries = type === "provider/unprocessable_entity" ? 3 : e.retries + 1;
       await db().update("enrollments", { id: e.id }, {
-        retries, last_error: (err as Error).message.slice(0, 300),
+        retries, last_error: message,
         state: retries >= 3 ? "stopped" : "active",
         next_action_at: retries >= 3 ? null : new Date(Date.now() + 6 * 3600_000).toISOString(),
       });
     }
-    const pause = (3 + Math.random() * 5) * 60_000;
-    await db().update("accounts", { id: account.id }, { next_send_after: new Date(Date.now() + pause).toISOString() });
   }
   return { sent };
 }
@@ -232,52 +260,4 @@ export async function onConnectionAccepted(p: { providerId: string; publicIdenti
   if (!lead.provider_id) await db().update("leads", { id: lead.id }, { provider_id: p.providerId });
   const e = await db().get("enrollments", { lead_id: lead.id, channel: "linkedin" });
   if (e) await markAccepted(e);
-}
-
-/**
- * LinkedIn sends no "declined" event. A request that has left the pending list,
- * from someone who is still not a connection, was declined. Runs once a day and
- * looks up at most 15 profiles per account, because lookups count against limits.
- */
-export async function checkInvitations() {
-  if (isDemo || (await getSettings()).linkedin_mode !== "automated") return { checked: 0 };
-  const dayAgo = new Date(Date.now() - 86400_000).toISOString();
-  let checked = 0;
-  for (const account of await db().list("accounts", { channel: "linkedin", enabled: true, status: "ok" })) {
-    try {
-      const waiting = (await db().list("enrollments", { channel: "linkedin", connection_status: "pending", account_id: account.id }))
-        .filter((e) => e.last_activity_at < dayAgo);
-      if (!waiting.length) continue;
-      const pending = new Set<string>();
-      let cursor: string | undefined;
-      let pages = 0;
-      do {
-        const page = await unipile.sentInvitations(account.external_id, cursor);
-        for (const i of page.data ?? []) {
-          if (i.user?.id) pending.add(i.user.id);
-          if (i.user?.public_identifier) pending.add(i.user.public_identifier.toLowerCase());
-        }
-        cursor = page.next_cursor;
-      } while (cursor && ++pages < 20);
-      if (cursor) continue; // incomplete list: do not guess
-
-      let lookups = 0;
-      for (const e of waiting) {
-        if (lookups >= 15) break;
-        const lead = await db().get("leads", { id: e.lead_id });
-        const id = lead?.provider_id ?? lead?.public_identifier;
-        if (!lead || !id || pending.has(lead.provider_id ?? "") || pending.has(lead.public_identifier ?? "")) continue;
-        lookups++;
-        const { specifics } = await unipile.getProfile(account.external_id, id);
-        const distance = specifics?.network_distance;
-        if (distance === "FIRST_DEGREE") await markAccepted(e);
-        // An unknown distance proves nothing, so only a clear "not connected" counts.
-        else if (distance && specifics?.relation_request_status !== "PENDING") await markDeclined(e);
-        checked++;
-      }
-    } catch (err) {
-      await log("system", "linkedin.check_failed", "account", account.id, (err as Error).message);
-    }
-  }
-  return { checked };
 }

@@ -38,21 +38,28 @@ async function handle(ev: UnipileEvent) {
   }
   const m = ev.payload;
   if (ev.type !== "message.new" || !m?.id || !m.chat_id || !m.sender_id || !m.text || m.is_event || m.is_deleted) return;
-  const chat = await unipile.getChat(ev.account_id, m.chat_id);
-  if (!chat.is_1to1) return; // group chats are not leads
+  // Only people this tool is contacting. Anyone else's message is ignored without looking anything up.
+  const known = await db().get("enrollments", { channel: "linkedin", chat_id: m.chat_id });
+  const publicIdentifier = m.sender?.public_identifier?.toLowerCase() ?? null;
+  const lead = known
+    ? await db().get("leads", { id: known.lead_id })
+    : m.is_sender ? null
+    : ((await db().get("leads", { provider_id: m.sender_id })) ?? (publicIdentifier ? await db().get("leads", { public_identifier: publicIdentifier }) : null));
+  if (!lead || !(await db().get("enrollments", { lead_id: lead.id, channel: "linkedin" }))) return;
 
   if (m.is_sender) {
-    const e = await db().get("enrollments", { channel: "linkedin", chat_id: m.chat_id });
-    const lead = e ? await db().get("leads", { id: e.lead_id }) : chat.user_id ? await db().get("leads", { provider_id: chat.user_id }) : null;
-    if (lead) await recordOwnMessage(lead.id, { id: m.id, chatId: m.chat_id, accountRef: ev.account_id, text: m.text });
+    await recordOwnMessage(lead.id, { id: m.id, chatId: m.chat_id, accountRef: ev.account_id, text: m.text });
     return;
   }
+  // A chat we have not seen yet could be a group, which is not a reply to us.
+  if (!known && !(await unipile.getChat(ev.account_id, m.chat_id)).is_1to1) return;
+
   await ingestInbound({
     channel: "linkedin",
     externalId: m.id,
     text: m.text,
     providerId: m.sender_id,
-    publicIdentifier: m.sender?.public_identifier?.toLowerCase() ?? null,
+    publicIdentifier,
     senderName: m.sender?.display_name,
     threadRef: m.chat_id,
     accountRef: ev.account_id,

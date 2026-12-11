@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { env, integrationStatus } from "@/lib/env";
 import { runGuardrails, secretMatches, syncCampaignLeads, syncInbox, syncSentEmails } from "@/lib/services/events";
 import { runLinkedin } from "@/lib/services/linkedin";
-import { syncLinkedin } from "@/lib/services/linkedin-sync";
 import { stepAllRuns } from "@/lib/leadgen/engine";
 import { recordHeartbeat } from "@/lib/services/readiness";
 
@@ -21,10 +20,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ job:
     if (job === "sync") {
       const status = integrationStatus();
       const result: Record<string, unknown> = {};
-      // One channel failing must not stop the other.
+      // Email only. LinkedIn is never polled: reading it on a timer gets accounts restricted.
       if (status.instantly)
         result.email = await syncInbox().then(() => syncSentEmails()).then(syncCampaignLeads).then((updated) => ({ updated })).catch((e: Error) => ({ error: e.message }));
-      if (status.unipile) result.linkedin = await syncLinkedin().catch((e: Error) => ({ error: e.message }));
       return NextResponse.json(result);
     }
     return new NextResponse("Not found", { status: 404 });

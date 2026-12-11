@@ -1,5 +1,4 @@
 import "server-only";
-import { checkInvitations } from "./linkedin";
 import { timingSafeEqual } from "node:crypto";
 import { db, UniqueViolation } from "../db";
 import { env } from "../env";
@@ -189,7 +188,6 @@ export async function checkBounceRate() {
 
 export async function runGuardrails() {
   await checkBounceRate();
-  await checkInvitations();
   const old = new Date(Date.now() - 21 * 86400_000).toISOString();
   const pending = (await db().list("enrollments", { channel: "linkedin", connection_status: "pending" })).filter((e) => e.last_activity_at < old);
   for (const e of pending) await db().update("enrollments", { id: e.id }, { state: "stopped", last_error: "Invitation pending for more than 21 days" });

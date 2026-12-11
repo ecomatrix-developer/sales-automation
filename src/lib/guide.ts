@@ -144,7 +144,7 @@ export const TRACKS = {
       { title: "Send to automation", path: "/leads?channel=linkedin", target: "button:Send to automation", click: true, body: "Press it." },
       { title: "Confirm", path: "/leads?channel=linkedin", target: DIALOG, body: "Press Send to automation, then Next." },
       { title: "Move the card", path: "/automation?channel=linkedin", target: "board",
-        body: "With sending on, drag the card to Automation started and confirm. The request goes within a few minutes inside your hours. The card then moves by itself: Request sent, Request accepted, Message sent, Follow-up sent." },
+        body: "With sending on, drag the card to Automation started and confirm. Requests go one at a time, spaced apart, inside your hours. The card then moves by itself: Request sent, Request accepted, Message sent, Follow-up sent." },
     ],
   },
   agent: {

@@ -29,7 +29,7 @@ export function SendingControls({ channel, settings, windowOpen, nextOpening, bl
           </h2>
           <p className="text-sm text-muted">
             {days}, {settings.window_start} to {settings.window_end} {zoneLabel(settings.timezone)} ·{" "}
-            {channel === "email" ? `up to ${settings.email_daily_limit} cold emails a day` : `${settings.linkedin_cap_min} to ${settings.linkedin_cap_max} invites a day, one action every few minutes`}
+            {channel === "email" ? `up to ${settings.email_daily_limit} cold emails a day` : `${settings.linkedin_cap_min} to ${settings.linkedin_cap_max} invites a day, one action every ${settings.linkedin_gap_min} to ${settings.linkedin_gap_max} minutes`}
           </p>
         </div>
         {canManage && (settings.sending_paused ? (
@@ -92,8 +92,8 @@ function ScheduleForm({ channel, initial, onClose }: { channel: Channel; initial
               </Select>
             </Field>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Invites per day, from"><input className="input" type="number" min={1} max={25} value={linkedin_cap_min} onChange={(e) => set({ linkedin_cap_min: Number(e.target.value) })} /></Field>
-              <Field label="to"><input className="input" type="number" min={1} max={25} value={linkedin_cap_max} onChange={(e) => set({ linkedin_cap_max: Number(e.target.value) })} /></Field>
+              <Field label="Invites per day, from"><input className="input" type="number" min={1} max={50} value={linkedin_cap_min} onChange={(e) => set({ linkedin_cap_min: Number(e.target.value) })} /></Field>
+              <Field label="to"><input className="input" type="number" min={1} max={50} value={linkedin_cap_max} onChange={(e) => set({ linkedin_cap_max: Number(e.target.value) })} /></Field>
             </div>
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-0.5" checked={linkedin_send_note} onChange={(e) => set({ linkedin_send_note: e.target.checked })} />

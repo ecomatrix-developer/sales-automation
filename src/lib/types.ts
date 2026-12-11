@@ -224,6 +224,12 @@ export interface Settings {
   linkedin_cap_min: number;
   linkedin_cap_max: number;
   linkedin_send_note: boolean;
+  /** Safety controls. The user's choice and responsibility. */
+  linkedin_messages_per_day: number;
+  linkedin_gap_min: number;
+  linkedin_gap_max: number;
+  linkedin_warmup: boolean;
+  linkedin_auto_stop: boolean;
   window_start: string;
   window_end: string;
   /** 0 = Sunday */

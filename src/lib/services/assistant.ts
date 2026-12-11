@@ -30,9 +30,9 @@ ${TRACK_IDS.map((id) => `## ${TRACKS[id].title}\n${steps(TRACKS[id].steps)}`).jo
 
 # Details and troubleshooting
 - /automation has a strip at the top: it lists what blocks sending, with Turn sending on / Stop all sending, Check now (looks for replies and sends anything due, within limits) and Schedule and limits (days, hours, time zone, email per day, LinkedIn mode, invitations per day, invitation note).
-- The background timer runs inside the app, so the app must stay running on the computer until it is deployed online. It checks replies about every 10 minutes and LinkedIn sending every 5.
-- LinkedIn sends at most one action per account every few minutes. A free LinkedIn account allows only about five invitations with a note per month. LinkedIn may take up to several hours to report an acceptance.
-- "Request declined" is worked out by a daily check, because LinkedIn does not announce it.
+- The background timer runs inside the app, so the app must stay running on the computer until it is deployed online. It checks email replies about every 10 minutes and LinkedIn sending every 5.
+- LinkedIn safety controls are in /settings under LinkedIn and are the user's own choice: invitations per day, messages per day, minutes between actions, an optional slow start for new accounts, and an optional automatic stop if LinkedIn blocks or limits the account (off by default). Higher numbers mean more risk of restriction. A free LinkedIn account allows only about five invitations with a note per month. LinkedIn may take up to several hours to report an acceptance.
+- The tool never scans the LinkedIn account. It only sends to people moved to "Automation started". Acceptances and replies arrive from Unipile after Register webhooks is pressed on /accounts (deployed site only). Without that, move the card by hand. Declines are always marked by hand.
 - Email is sent by Instantly. After starting, the first email goes at the next sending time and the card moves to Contacted at the next sync.
 - A campaign must be Approve and sync-ed before leads can start. It needs a subject and a mailbox; email 1 must not contain links. Saving a synced campaign updates Instantly.
 - If a campaign shows paused (for example after Stop all sending), open it and press Resume.

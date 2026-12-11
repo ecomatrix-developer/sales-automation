@@ -11,7 +11,6 @@ import { button, emailShell, esc, mailReady, sendMail } from "../integrations/ma
 import { draftReply, type AgentReply } from "../integrations/ai";
 import { approveCampaign, pauseEverything, resyncCampaigns, setCampaignStatus, syncCampaign } from "../services/campaigns";
 import { runLinkedin } from "../services/linkedin";
-import { syncLinkedin } from "../services/linkedin-sync";
 import { syncCampaignLeads, syncInbox, syncSentEmails } from "../services/events";
 import { recordHeartbeat } from "../services/readiness";
 import { guardrailWarnings } from "../services/replies";
@@ -168,8 +167,10 @@ export async function updateSettings(patch: Partial<Settings>) {
     const user = await requirePermission("settings.manage");
     const previous = await getSettings();
     const next = { ...previous, ...patch };
-    if (next.linkedin_cap_min < 1 || next.linkedin_cap_max > 25 || next.linkedin_cap_min > next.linkedin_cap_max)
-      throw new Error("LinkedIn daily caps must be between 1 and 25, with minimum below maximum.");
+    if (next.linkedin_cap_min < 1 || next.linkedin_cap_max > 50 || next.linkedin_cap_min > next.linkedin_cap_max)
+      throw new Error("LinkedIn daily caps must be between 1 and 50, with minimum below maximum.");
+    if (next.linkedin_messages_per_day < 1 || next.linkedin_messages_per_day > 100) throw new Error("LinkedIn messages per day must be between 1 and 100.");
+    if (next.linkedin_gap_min < 5 || next.linkedin_gap_min > next.linkedin_gap_max) throw new Error("The gap between LinkedIn actions must be at least 5 minutes, with minimum below maximum.");
     if (next.window_start >= next.window_end) throw new Error("The sending window must open before it closes.");
     if (next.email_daily_limit < 1 || next.email_daily_limit > 100) throw new Error("Email daily limit must be between 1 and 100.");
     const { sending_paused: _ignored, ...rest } = patch;
@@ -204,7 +205,6 @@ export async function runNow() {
     const problems: string[] = [];
     const attempt = async <T,>(label: string, job: () => Promise<T>) => job().catch((e: Error) => void problems.push(`${label}: ${e.message}`));
     if (status.instantly) await attempt("Email", () => syncInbox().then(() => syncSentEmails()).then(syncCampaignLeads));
-    if (status.unipile) await attempt("LinkedIn replies", syncLinkedin);
     const linkedin = status.unipile ? await attempt("LinkedIn sending", runLinkedin) : undefined;
     const sent = linkedin && "sent" in linkedin ? `${linkedin.sent} LinkedIn action(s) sent.` : linkedin && "skipped" in linkedin ? `LinkedIn: ${linkedin.skipped}.` : "";
     return [problems.length ? problems.join("; ") : "Checked for replies and updates.", sent].filter(Boolean).join(" ");
