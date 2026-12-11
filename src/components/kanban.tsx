@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useCallback, useState } from "react";
 import { Play, X } from "lucide-react";
-import { Modal, Spinner, useAction } from "./client";
+import { Modal, Spinner, useAction, useConfirm } from "./client";
+import { Select } from "./select";
 import { LeadDrawer } from "./lead-drawer";
 import { Badge, scoreTone } from "./ui";
 import { moveCard, previewStart, removeFromBoard, startCards } from "@/lib/actions/leads";
@@ -31,7 +32,6 @@ export interface KanbanCard {
 
 /** Where to go to clear a reason a card cannot start. */
 function fixFor(reason: string): [string, string] | null {
-  if (/postal address/.test(reason)) return ["/settings", "Open Settings"];
   if (/LinkedIn messages/.test(reason)) return ["/linkedin-sequence", "Approve them"];
   if (/campaign .* (not approved|paused|not synced)|no campaign/.test(reason)) return ["/campaigns", "Open campaigns"];
   return null;
@@ -45,13 +45,14 @@ export function Kanban({ cards, channel, campaigns, canStart }: { cards: KanbanC
   const [over, setOver] = useState<Stage | null>(null);
   const [starting, setStarting] = useState<{ ids: string[]; check: Outcome | null } | null>(null);
   const { run, pending } = useAction();
+  const confirm = useConfirm();
 
   const shown = cards.filter((c) => (!campaign || c.campaignId === campaign) && (!query || `${c.name} ${c.company}`.toLowerCase().includes(query.toLowerCase())));
   const ready = shown.filter((c) => c.stage === "ready");
   const selected = ready.filter((c) => picked.has(c.id)).map((c) => c.id);
   const ticked = shown.filter((c) => picked.has(c.id)).map((c) => c.id);
-  const remove = (ids: string[]) => {
-    if (window.confirm(`Remove ${ids.length} card(s) from the board${channel === "email" ? " and from Instantly" : ""}? Nothing more is sent to them. They stay in All leads.`))
+  const remove = async (ids: string[]) => {
+    if (await confirm(`Remove ${ids.length} card(s) from the board${channel === "email" ? " and from Instantly" : ""}? Nothing more is sent to them. They stay in All leads.`))
       run(() => removeFromBoard(ids), () => setPicked(new Set()));
   };
 
@@ -67,12 +68,12 @@ export function Kanban({ cards, channel, campaigns, canStart }: { cards: KanbanC
     });
   };
 
-  function drop(stage: Stage, id: string) {
+  async function drop(stage: Stage, id: string) {
     setOver(null);
     const card = cards.find((c) => c.id === id);
     if (!card || card.stage === stage) return;
     if (card.stage === "ready" && stage === "started") return void start([id]);
-    if (stage === "dnd" && !window.confirm(`Never contact ${card.name} again on either channel?`)) return;
+    if (stage === "dnd" && !(await confirm(`Never contact ${card.name} again on either channel?`))) return;
     run(() => moveCard(id, stage));
   }
 
@@ -81,10 +82,10 @@ export function Kanban({ cards, channel, campaigns, canStart }: { cards: KanbanC
       <div className="glass mb-3 flex flex-wrap items-center gap-2 p-3">
         <input className="input !w-64" placeholder="Search name or company" value={query} onChange={(e) => setQuery(e.target.value)} />
         {channel === "email" && (
-          <select className="input !w-auto" value={campaign} onChange={(e) => setCampaign(e.target.value)} aria-label="Campaign">
+          <Select className="input !w-auto" value={campaign} onChange={(e) => setCampaign(e.target.value)} aria-label="Campaign">
             <option value="">All campaigns</option>
             {campaigns.map((c) => <option key={c.id} value={c.id}>{c.code}. {c.name}</option>)}
-          </select>
+          </Select>
         )}
         <span className="mr-auto text-xs text-muted">Nothing is contacted until you drag a card to <b>Automation started</b>. Click a card for the full record.</span>
         {pending && <Spinner />}
@@ -149,14 +150,14 @@ export function Kanban({ cards, channel, campaigns, canStart }: { cards: KanbanC
                       {card.hasDraft && <Badge tone="gold">Reply to approve</Badge>}
                       <span className="ml-auto text-[11px] text-muted">{card.last}</span>
                     </div>
-                    <select
+                    <Select
                       className="mt-2 w-full rounded-lg border border-brand-100 bg-transparent px-1 py-0.5 text-[11px] text-muted lg:sr-only lg:focus:not-sr-only"
                       value={card.stage}
                       aria-label={`Move ${card.name}`}
                       onChange={(e) => drop(e.target.value as Stage, card.id)}
                     >
                       {stagesFor(channel).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                    </select>
+                    </Select>
                   </li>
                 ))}
                 {!column.length && <li className="px-2 py-6 text-center text-xs text-muted">{stage.id === "ready" ? "Send leads here from All leads or Generated leads." : "Empty"}</li>}

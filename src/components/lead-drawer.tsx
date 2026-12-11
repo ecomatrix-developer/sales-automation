@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import { Field, Modal, Spinner, useAction } from "./client";
+import { Field, Modal, Spinner, useAction, useConfirm } from "./client";
 import { DraftEditor, Thread } from "./draft-editor";
 import { Badge, StageBadge, scoreTone } from "./ui";
 import { Linkedin, Mail } from "./icons";
@@ -23,6 +23,7 @@ export function LeadDrawer({ leadId, initialTab = "details", onClose }: { leadId
   const [tab, setTab] = useState<Tab>(initialTab);
   const [version, setVersion] = useState(0);
   const { run, pending } = useAction();
+  const confirm = useConfirm();
   const reload = useCallback(() => getLeadDetail(leadId).then((d) => { setDetail(d); setVersion((v) => v + 1); }), [leadId]);
   useEffect(() => { reload(); }, [reload]);
 
@@ -52,7 +53,7 @@ export function LeadDrawer({ leadId, initialTab = "details", onClose }: { leadId
                 {e.last_error && <span className="text-red-600">{e.last_error}</span>}
                 {detail.canEdit && (
                   <button className="font-semibold text-red-600 underline" disabled={pending}
-                    onClick={() => window.confirm(`Remove from the ${e.channel === "email" ? "email board and from Instantly" : "LinkedIn board"}? Nothing more is sent. The lead stays in All leads.`) && run(() => removeFromBoard([e.id]), reload)}>
+                    onClick={async () => (await confirm(`Remove from the ${e.channel === "email" ? "email board and from Instantly" : "LinkedIn board"}? Nothing more is sent. The lead stays in All leads.`)) && run(() => removeFromBoard([e.id]), reload)}>
                     Remove
                   </button>
                 )}
@@ -97,10 +98,10 @@ export function LeadDrawer({ leadId, initialTab = "details", onClose }: { leadId
                 <div className="flex flex-wrap gap-2">
                   <button className="btn-primary" disabled={pending}>Save changes</button>
                   <button type="button" className="btn-ghost" disabled={pending} onClick={() => run(() => researchLeads([lead.id]), reload)}>{pending && <Spinner />} Research with AI</button>
-                  <button type="button" className="btn-danger" disabled={pending} onClick={() => window.confirm("Never contact this person again on either channel?") && run(() => doNotContact(lead.id, "manual"), reload)}>Do not contact</button>
+                  <button type="button" className="btn-danger" disabled={pending} onClick={async () => (await confirm("Never contact this person again on either channel?")) && run(() => doNotContact(lead.id, "manual"), reload)}>Do not contact</button>
                   {detail.canDelete && (
                     <button type="button" className="btn btn-sm ml-auto text-red-600" disabled={pending}
-                      onClick={() => window.confirm("Delete this lead and their history, here and in Instantly?") && run(() => deleteLeads([lead.id]), onClose)}>Delete lead</button>
+                      onClick={async () => (await confirm("Delete this lead and their history, here and in Instantly?")) && run(() => deleteLeads([lead.id]), onClose)}>Delete lead</button>
                   )}
                 </div>
               )}

@@ -4,14 +4,14 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { Ban, Bot, Compass, Inbox, KanbanSquare, LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, PlugZap, Radar, Settings, Sparkles, Target, Users, X } from "lucide-react";
+import { Bot, Compass, Inbox, KanbanSquare, LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, PlugZap, Radar, Settings, Sparkles, Target, Users, X } from "lucide-react";
 import { signOut } from "@/lib/actions/auth";
 
 const GROUPS = [
   { title: "Overview", items: [["/guide", "Guide", Compass], ["/dashboard", "Dashboard", LayoutDashboard]] },
   { title: "Leads", items: [["/lead-generator", "Lead generator", Radar], ["/icp", "Ideal customer", Target], ["/generated", "Generated leads", Sparkles], ["/leads", "All leads", Users]] },
   { title: "Outreach", items: [["/automation", "Automation", KanbanSquare], ["/inbox", "Approvals", Inbox], ["/campaigns", "Email campaigns", Megaphone], ["/linkedin-sequence", "LinkedIn messages", MessageSquare], ["/reply-agent", "Master reply agent", Bot]] },
-  { title: "Workspace", items: [["/accounts", "Accounts", PlugZap], ["/suppression", "Do not contact", Ban], ["/settings", "Settings", Settings]] },
+  { title: "Workspace", items: [["/accounts", "Accounts", PlugZap], ["/settings", "Settings", Settings]] },
 ] as const;
 
 export function Sidebar({ user, pending, paused }: { user: { name: string; role: string }; pending: number; paused: boolean }) {

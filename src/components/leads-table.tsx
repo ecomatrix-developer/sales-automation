@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useContext, useMemo, useRef, useState } from "react";
 import Papa from "papaparse";
 import { Download, Plus, Search, Send, Sparkles, Trash2, Upload } from "lucide-react";
-import { Field, Modal, Spinner, useAction } from "./client";
+import { Field, Modal, Spinner, useAction, useConfirm, ToastContext } from "./client";
+import { Select } from "./select";
 import { LeadDrawer } from "./lead-drawer";
 import { Badge, Empty, StageBadge, scoreTone } from "./ui";
 import { addLead, deleteLeads, importLeads, researchLeads, sendToAutomation } from "@/lib/actions/leads";
@@ -47,6 +48,8 @@ export function LeadsTable({ rows, channel, campaigns, role, source }: { rows: R
   const [page, setPage] = useState(0);
   const file = useRef<HTMLInputElement>(null);
   const { run, pending } = useAction();
+  const confirm = useConfirm();
+  const toast = useContext(ToastContext);
   const admin = role === "super_admin";
 
   const shown = useMemo(() => {
@@ -81,7 +84,7 @@ export function LeadsTable({ rows, channel, campaigns, role, source }: { rows: R
       const c = campaigns.find((x) => x.code === best);
       if (c) groups.set(c.id, [...(groups.get(c.id) ?? []), id]);
     }
-    if (!groups.size) return window.alert("None of the selected leads has a best-fit campaign. Choose one.");
+    if (!groups.size) return toast(false, "None of the selected leads has a best-fit campaign. Choose one.");
     for (const [campaignId, list] of groups) run(() => sendToAutomation(list, channel, campaignId), () => { setSelected(new Set()); setModal(null); });
   }
 
@@ -95,12 +98,12 @@ export function LeadsTable({ rows, channel, campaigns, role, source }: { rows: R
           <Search size={15} className="absolute top-2.5 left-3 text-muted" />
           <input className="input !pl-9" placeholder="Search name, company, email, city" value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} />
         </div>
-        <select className="input !w-auto" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(0); }} aria-label="Filter">
+        <Select className="input !w-auto" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(0); }} aria-label="Filter">
           <option value="all">All leads</option>
           <option value="new">Not in automation</option>
           <option value="board">In automation</option>
           {!source && <><option value="generated">Generated</option><option value="upload">Uploaded</option><option value="manual">Added by hand</option><option value="inbound">Inbound</option></>}
-        </select>
+        </Select>
         {admin && (
           <>
             <input ref={file} type="file" accept=".csv,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ""; }} />
@@ -117,7 +120,7 @@ export function LeadsTable({ rows, channel, campaigns, role, source }: { rows: R
           <b className="text-sm">{ids.length} selected</b>
           {admin && <button className="btn-gold" onClick={() => setModal("automation")}><Send size={14} /> Send to automation ({channel === "email" ? "Email" : "LinkedIn"})</button>}
           {role !== "developer" && <button className="btn-ghost" disabled={pending || ids.length > 3} title="Up to 3 at a time" onClick={() => run(() => researchLeads(ids))}>{pending ? <Spinner /> : <Sparkles size={14} />} Research with AI</button>}
-          {admin && <button className="btn-danger" disabled={pending} onClick={() => window.confirm(`Delete ${ids.length} lead(s) and their history?`) && run(() => deleteLeads(ids), () => setSelected(new Set()))}><Trash2 size={14} /> Delete</button>}
+          {admin && <button className="btn-danger" disabled={pending} onClick={async () => (await confirm(`Delete ${ids.length} lead(s) and their history?`)) && run(() => deleteLeads(ids), () => setSelected(new Set()))}><Trash2 size={14} /> Delete</button>}
           <button className="btn btn-sm text-muted" onClick={() => setSelected(new Set())}>Clear</button>
           {ids.length < shown.length && <button className="btn btn-sm text-brand-600 underline" onClick={() => setSelected(new Set(shown.map((r) => r.id)))}>Select all {shown.length}</button>}
         </div>
@@ -172,11 +175,11 @@ export function LeadsTable({ rows, channel, campaigns, role, source }: { rows: R
           <p className="mb-3 text-sm text-muted">{ids.length} lead(s) go to <b>Ready for automation</b> on the {channel === "email" ? "email" : "LinkedIn"} board. Nothing is contacted until you start it there.</p>
           {channel === "email" ? (
             <Field label="Campaign">
-              <select className="input" value={campaign} onChange={(e) => setCampaign(e.target.value)}>
+              <Select className="input" value={campaign} onChange={(e) => setCampaign(e.target.value)}>
                 {lettered && <option value="auto">Each lead&apos;s best-fit campaign</option>}
                 {!campaigns.length && <option value="">No campaigns yet: create one first</option>}
                 {campaigns.map((c) => <option key={c.id} value={c.id}>{c.code}. {c.name}</option>)}
-              </select>
+              </Select>
             </Field>
           ) : <p className="text-sm">They get a connection request, then your LinkedIn messages once they accept.</p>}
           <button className="btn-gold mt-4" disabled={pending} onClick={pushToAutomation}>{pending && <Spinner />} Send to automation</button>
@@ -190,7 +193,7 @@ export function LeadsTable({ rows, channel, campaigns, role, source }: { rows: R
               <Field key={name} label={label}><input className="input" name={name} type={name === "email" ? "email" : "text"} /></Field>
             ))}
             <Field label="Relationship">
-              <select className="input" name="bucket" defaultValue="3"><option value="1">Past contact (never via Instantly)</option><option value="2">Known prospect</option><option value="3">Found</option></select>
+              <Select className="input" name="bucket" defaultValue="3"><option value="1">Past contact (never via Instantly)</option><option value="2">Known prospect</option><option value="3">Found</option></Select>
             </Field>
             <div className="sm:col-span-2"><button className="btn-primary" disabled={pending}>Add lead</button></div>
           </form>

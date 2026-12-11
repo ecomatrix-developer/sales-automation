@@ -10,7 +10,7 @@ const FEATURES = [
   [Linkedin, "LinkedIn outreach", "Invitations and follow-ups through Unipile, paced within daily limits, or run as a manual task list."],
   [KanbanSquare, "One pipeline", "Every lead on a board from ready to meeting booked, with both conversations on the same record."],
   [Bot, "Master reply agent", "One prompt and one set of documents behind every drafted reply, tested before it goes live."],
-  [ShieldCheck, "Guardrails built in", "Do-not-contact list, bounce auto-pause, sending window and a single switch that stops everything."],
+  [ShieldCheck, "Guardrails built in", "Opt-outs respected, bounce auto-pause, sending window and a single switch that stops everything."],
 ] as const;
 
 const FLOW = [

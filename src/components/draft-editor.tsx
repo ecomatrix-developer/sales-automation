@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Send, Sparkles, TriangleAlert, X } from "lucide-react";
-import { Spinner, useAction } from "./client";
+import { Spinner, useAction, useConfirm } from "./client";
 import { rejectDraftAction, rewriteDraftAction, saveDraftAction, sendDraftAction } from "@/lib/actions/replies";
 import { LABELS, type Draft } from "@/lib/types";
 
@@ -14,6 +14,7 @@ export function DraftEditor({ draft, canSend, onDone }: { draft: Draft; canSend:
   const [subject, setSubject] = useState(draft.subject);
   const [instruction, setInstruction] = useState("");
   const { run, pending } = useAction();
+  const confirm = useConfirm();
   const rewrite = (text: string) => run(() => rewriteDraftAction(draft.id, text, body), (r) => { if (r.data) setBody(r.data); setInstruction(""); onDone?.(); });
 
   return (
@@ -40,7 +41,7 @@ export function DraftEditor({ draft, canSend, onDone }: { draft: Draft; canSend:
       </form>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button type="button" className="btn-success" disabled={pending || !body.trim() || !canSend} onClick={() => window.confirm("Send this reply now?") && run(() => sendDraftAction(draft.id, body, subject), onDone)}>
+        <button type="button" className="btn-success" disabled={pending || !body.trim() || !canSend} onClick={async () => (await confirm("Send this reply now?")) && run(() => sendDraftAction(draft.id, body, subject), onDone)}>
           {pending ? <Spinner /> : <Send size={14} />} Send reply
         </button>
         <button type="button" className="btn-ghost" disabled={pending} onClick={() => run(() => saveDraftAction(draft.id, body, subject), onDone)}>Save draft</button>

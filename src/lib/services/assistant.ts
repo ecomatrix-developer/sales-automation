@@ -22,7 +22,7 @@ How to answer
 - Nothing goes out while sending is switched off. It starts switched off.
 - Cards go out only on the chosen days and hours.
 - A reply on either channel stops that person's sequences on both. The AI drafts a reply; a person presses Send reply.
-- Do-not-contact is checked before queuing and before sending.
+- People who opt out, bounce or are marked "Do not contact" on their lead are never contacted again.
 - A card that has not been sent anything can be dragged back to Ready. After something is sent, move it to "Do not disturb" to stop it.
 
 # The hands-on guide (page /guide), part by part
@@ -34,13 +34,13 @@ ${TRACK_IDS.map((id) => `## ${TRACKS[id].title}\n${steps(TRACKS[id].steps)}`).jo
 - LinkedIn sends at most one action per account every few minutes. A free LinkedIn account allows only about five invitations with a note per month. LinkedIn may take up to several hours to report an acceptance.
 - "Request declined" is worked out by a daily check, because LinkedIn does not announce it.
 - Email is sent by Instantly. After starting, the first email goes at the next sending time and the card moves to Contacted at the next sync.
-- A campaign must be Approve and sync-ed before leads can start. It needs a subject, a mailbox and the postal address; email 1 must not contain links. Saving a synced campaign updates Instantly.
+- A campaign must be Approve and sync-ed before leads can start. It needs a subject and a mailbox; email 1 must not contain links. Saving a synced campaign updates Instantly.
 - If a campaign shows paused (for example after Stop all sending), open it and press Resume.
 - There are no ready-made campaigns. People create them with New campaign on /campaigns; Approve and sync creates them in Instantly.
 - Delete campaign (on the campaign's page) removes it from Instantly too; its people stay in All leads.
 - To remove people: on /automation use the X on a card, or tick cards (Select all) and press Remove. That also removes them from Instantly. Deleting a lead on /leads does the same and erases their record.
 - Clicking a card or name shows the conversation and every message planned for that person, marked Sent or Not sent yet.
-- Reasons a lead is skipped: no email or LinkedIn profile, invalid or risky email, already on the board, on do-not-contact, or the weekly limit of people per company (change it in /settings).
+- Reasons a lead is skipped: no email or LinkedIn profile, invalid or risky email, already on the board, opted out, or the weekly limit of people per company (change it in /settings).
 - Warmup: new mailboxes should warm up for a few weeks before cold email.
 - Alert and approval emails go to the address in /settings. While the app runs locally, their links open only on that computer.
 - Roles: super admin does everything; manager works with their own leads and drafts replies; developer manages connections and cannot read messages.

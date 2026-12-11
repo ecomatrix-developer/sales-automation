@@ -10,7 +10,7 @@ import type { ChatTurn } from "@/lib/services/assistant";
 const SUGGESTIONS = ["How do I send my first email?", "How do I start LinkedIn outreach?", "Why is nothing being sent?", "What should I do next?"];
 
 /** Bold text and in-app page links; everything else stays as written. */
-const PARTS = /(\*\*[^*]+\*\*|\/(?:dashboard|guide|lead-generator|icp|generated|leads|automation|inbox|campaigns|linkedin-sequence|reply-agent|accounts|suppression|settings)(?:\?channel=(?:email|linkedin))?)/g;
+const PARTS = /(\*\*[^*]+\*\*|\/(?:dashboard|guide|lead-generator|icp|generated|leads|automation|inbox|campaigns|linkedin-sequence|reply-agent|accounts|settings)(?:\?channel=(?:email|linkedin))?)/g;
 
 function Rich({ text, onNavigate }: { text: string; onNavigate: () => void }) {
   return text.split(PARTS).map((part, i) => {

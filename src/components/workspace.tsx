@@ -1,30 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { Octagon, Play, Trash2, UserPlus } from "lucide-react";
+import { Octagon, Play, UserPlus } from "lucide-react";
 import { ActionButton, Field, Spinner, useAction } from "./client";
-import { addSuppression, inviteMember, removeSuppression, setSending, updateMember, updateSettings } from "@/lib/actions/workspace";
+import { Select, TimeSelect } from "./select";
+import { inviteMember, setSending, updateMember, updateSettings } from "@/lib/actions/workspace";
 import { ZONES, zoneLabel } from "@/lib/schedule";
-import type { Profile, Role, Settings, Suppression } from "@/lib/types";
-
-export function SuppressionForm() {
-  const [kind, setKind] = useState<Suppression["kind"]>("email");
-  const [values, setValues] = useState("");
-  const [reason, setReason] = useState("client");
-  const { run, pending } = useAction();
-  return (
-    <form className="glass mb-3 grid gap-2 p-4 md:grid-cols-[150px_1fr_180px_auto]" onSubmit={(e) => { e.preventDefault(); run(() => addSuppression(kind, values, reason), () => setValues("")); }}>
-      <select className="input" value={kind} onChange={(e) => setKind(e.target.value as Suppression["kind"])} aria-label="Type"><option value="email">Email</option><option value="domain">Company domain</option><option value="linkedin">LinkedIn profile</option></select>
-      <input className="input" value={values} onChange={(e) => setValues(e.target.value)} placeholder="One or many, separated by spaces or commas" required />
-      <select className="input" value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason">{["client", "partner", "competitor", "opted out", "bounced", "active discussion", "other"].map((r) => <option key={r}>{r}</option>)}</select>
-      <button className="btn-primary" disabled={pending}>Add</button>
-    </form>
-  );
-}
-
-export const RemoveSuppression = ({ id }: { id: string }) => (
-  <ActionButton className="btn btn-sm text-red-600" confirm="Allow contacting this again?" action={() => removeSuppression(id)}><Trash2 size={13} /> Remove</ActionButton>
-);
+import type { Profile, Role, Settings } from "@/lib/types";
 
 export function KillSwitch({ paused }: { paused: boolean }) {
   return (
@@ -43,10 +25,9 @@ export function KillSwitch({ paused }: { paused: boolean }) {
 }
 
 type Key = keyof Settings;
-const SECTIONS: { title: string; fields: [Key, string, "text" | "number" | "bool" | "area" | "select", (string | undefined)?, string[]?][] }[] = [
+const SECTIONS: { title: string; fields: [Key, string, "text" | "number" | "bool" | "area" | "select" | "time", (string | undefined)?, string[]?][] }[] = [
   { title: "Owner and alerts", fields: [["owner_name", "Owner name", "text"], ["owner_email", "Alert and approval email", "text"], ["alert_all_replies", "Email me for every reply, not only hot leads", "bool"], ["draft_for_inbound", "Draft replies for new inbound messages", "bool"], ["managers_can_approve", "Managers may approve and send replies", "bool"]] },
-  { title: "Identity and compliance", fields: [["signature", "Email signature", "area"], ["postal_address", "Postal address (added to every cold email)", "area"], ["booking_link", "Booking link", "text", "Never used in email 1."]] },
-  { title: "Sending rules", fields: [["email_daily_limit", "Cold emails per day", "number", "Start at 20; raise after four clean weeks."], ["bounce_threshold", "Auto-pause above bounce rate (%)", "number"], ["max_per_company_week", "People per company per week", "number"], ["window_start", "Window opens", "text", "24-hour time, e.g. 09:00. Days are chosen on the Automation page."], ["window_end", "Window closes", "text"], ["timezone", "Time zone", "select", "Use the time zone of the people you are writing to.", ZONES]] },
+  { title: "Sending rules", fields: [["email_daily_limit", "Cold emails per day", "number", "Start at 20; raise after four clean weeks."], ["bounce_threshold", "Auto-pause above bounce rate (%)", "number"], ["max_per_company_week", "People per company per week", "number"], ["window_start", "Window opens", "time", "Days are chosen on the Automation page."], ["window_end", "Window closes", "time"], ["timezone", "Time zone", "select", "Use the time zone of the people you are writing to.", ZONES]] },
   { title: "LinkedIn", fields: [["linkedin_mode", "Mode", "select", "Manual shows a task list and never acts on LinkedIn.", ["automated", "manual"]], ["linkedin_cap_min", "Invites per day, minimum", "number"], ["linkedin_cap_max", "Invites per day, maximum", "number", "A random number in this range is used each day."], ["linkedin_send_note", "Send the connection note with invites", "bool", "Free accounts allow about five noted invites a month."]] },
   { title: "AI", fields: [["ai_model", "Model", "select", undefined, ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]]] },
 ];
@@ -71,8 +52,10 @@ export function SettingsForm({ initial, canEdit }: { initial: Settings; canEdit:
                 <Field key={key} label={label} hint={hint}>
                   {type === "area" ? (
                     <textarea className="input" rows={4} value={String(s[key])} onChange={(e) => set(key, e.target.value)} />
+                  ) : type === "time" ? (
+                    <TimeSelect value={String(s[key])} onChange={(v) => set(key, v)} />
                   ) : type === "select" ? (
-                    <select className="input" value={String(s[key])} onChange={(e) => set(key, e.target.value)}>{options!.map((o) => <option key={o} value={o}>{key === "timezone" ? zoneLabel(o) : o}</option>)}</select>
+                    <Select className="input" value={String(s[key])} onChange={(e) => set(key, e.target.value)}>{options!.map((o) => <option key={o} value={o}>{key === "timezone" ? zoneLabel(o) : o}</option>)}</Select>
                   ) : (
                     <input className="input" type={type} value={String(s[key])} onChange={(e) => set(key, type === "number" ? Number(e.target.value) : e.target.value)} />
                   )}
@@ -96,7 +79,7 @@ export function Team({ members, selfId }: { members: Profile[]; selfId: string }
       <form className="mb-3 grid gap-2 md:grid-cols-[1fr_1fr_160px_auto]" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); const el = e.currentTarget; run(() => inviteMember(String(f.get("email")), String(f.get("name")), f.get("role") as Role), (r) => { setLink(r.data ?? ""); el.reset(); }); }}>
         <input className="input" name="name" placeholder="Full name" required />
         <input className="input" name="email" type="email" placeholder="Work email" required />
-        <select className="input" name="role" aria-label="Role"><option value="manager">Manager</option><option value="developer">Developer</option><option value="super_admin">Super admin</option></select>
+        <Select className="input" name="role" aria-label="Role"><option value="manager">Manager</option><option value="developer">Developer</option><option value="super_admin">Super admin</option></Select>
         <button className="btn-primary" disabled={pending}><UserPlus size={14} /> Invite</button>
       </form>
       {link && <p className="mb-3 rounded-lg bg-brand-50 p-2 font-mono text-xs break-all">{link}</p>}
@@ -104,9 +87,9 @@ export function Team({ members, selfId }: { members: Profile[]; selfId: string }
         {members.map((m) => (
           <li key={m.id} className="flex flex-wrap items-center gap-3 py-2">
             <span className="min-w-0 flex-1"><b>{m.full_name}</b> <span className="text-muted">{m.email}</span></span>
-            <select className="input !w-40" value={m.role} disabled={m.id === selfId || pending} onChange={(e) => run(() => updateMember(m.id, { role: e.target.value as Role }))} aria-label={`Role of ${m.full_name}`}>
+            <Select className="input !w-40" value={m.role} disabled={m.id === selfId || pending} onChange={(e) => run(() => updateMember(m.id, { role: e.target.value as Role }))} aria-label={`Role of ${m.full_name}`}>
               <option value="super_admin">Super admin</option><option value="manager">Manager</option><option value="developer">Developer</option>
-            </select>
+            </Select>
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={m.active} disabled={m.id === selfId || pending} onChange={(e) => run(() => updateMember(m.id, { active: e.target.checked }))} /> Active</label>
           </li>
         ))}

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useState } from "react";
 import { CircleAlert, CircleCheck, Octagon, Play, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { ActionButton, Field, Modal, Spinner, useAction } from "./client";
+import { Select, TimeSelect } from "./select";
 import { runNow, setSending, updateSettings } from "@/lib/actions/workspace";
 import { DAYS, ZONES, zoneLabel } from "@/lib/schedule";
 import type { Blocker } from "@/lib/services/readiness";
@@ -73,11 +74,11 @@ function ScheduleForm({ channel, initial, onClose }: { channel: Channel; initial
           </div>
         </fieldset>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="From"><input className="input" type="time" required value={window_start} onChange={(e) => set({ window_start: e.target.value })} /></Field>
-          <Field label="Until"><input className="input" type="time" required value={window_end} onChange={(e) => set({ window_end: e.target.value })} /></Field>
+          <Field label="From"><TimeSelect value={window_start} onChange={(v) => set({ window_start: v })} /></Field>
+          <Field label="Until"><TimeSelect value={window_end} onChange={(v) => set({ window_end: v })} /></Field>
         </div>
         <Field label="Time zone" hint="Use the time zone of the people you are writing to.">
-          <select className="input" value={timezone} onChange={(e) => set({ timezone: e.target.value })}>{ZONES.map((z) => <option key={z} value={z}>{zoneLabel(z)}</option>)}</select>
+          <Select className="input" value={timezone} onChange={(e) => set({ timezone: e.target.value })}>{ZONES.map((z) => <option key={z} value={z}>{zoneLabel(z)}</option>)}</Select>
         </Field>
         {channel === "email" ? (
           <Field label="Cold emails per day" hint="Start at 20 and raise it after a few clean weeks.">
@@ -86,9 +87,9 @@ function ScheduleForm({ channel, initial, onClose }: { channel: Channel; initial
         ) : (
           <>
             <Field label="Mode" hint="Manual never acts on LinkedIn; it gives you a task list instead.">
-              <select className="input" value={linkedin_mode} onChange={(e) => set({ linkedin_mode: e.target.value as Settings["linkedin_mode"] })}>
+              <Select className="input" value={linkedin_mode} onChange={(e) => set({ linkedin_mode: e.target.value as Settings["linkedin_mode"] })}>
                 <option value="automated">Automated</option><option value="manual">Manual</option>
-              </select>
+              </Select>
             </Field>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Invites per day, from"><input className="input" type="number" min={1} max={25} value={linkedin_cap_min} onChange={(e) => set({ linkedin_cap_min: Number(e.target.value) })} /></Field>

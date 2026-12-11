@@ -3,6 +3,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Link2, Mail, MailPlus, RefreshCw, Webhook } from "lucide-react";
 import { ActionButton, Field, Modal, Spinner, ToastContext, useAction } from "./client";
+import { Select } from "./select";
 import {
   addMailbox, checkMailboxSignIn, connectLinkedin, disconnectLinkedin, mailboxAction, refreshAccounts,
   registerWebhooks, setMailboxLimit, startMailboxSignIn, toggleAccount, type MailboxForm,
@@ -85,10 +86,10 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
       <form className="mt-4 space-y-3 border-t border-brand-100 pt-4" onSubmit={(e) => { e.preventDefault(); run(() => addMailbox(form.provider_code === 2 ? { ...form, password: form.password.replace(/\s/g, "") } : form), onClose); }}>
         <p className="text-sm font-semibold">Or connect with an app password</p>
         <Field label="Mail provider">
-          <select className="input" value={form.provider_code} onChange={(e) => set(Number(e.target.value) === 2 ? GOOGLE : CUSTOM)}>
+          <Select className="input" value={form.provider_code} onChange={(e) => set(Number(e.target.value) === 2 ? GOOGLE : CUSTOM)}>
             <option value={2}>Gmail / Google Workspace (app password)</option>
             <option value={1}>Other (IMAP and SMTP)</option>
-          </select>
+          </Select>
         </Field>
         {form.provider_code === 2 && (
           <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-sm text-amber-900">

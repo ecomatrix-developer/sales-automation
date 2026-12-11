@@ -41,7 +41,6 @@ export async function boardStatus(channel: Channel) {
     if (s.linkedin_mode === "manual") blockers.push({ text: "LinkedIn is in manual mode: the app lists tasks for you and sends nothing." });
   } else {
     if (!accounts.some((a) => a.status === "ok")) blockers.push({ text: "No sending mailbox is connected.", href: "/accounts?channel=email", link: "Add a mailbox" });
-    if (!s.postal_address) blockers.push({ text: "Add your postal address. The law requires it in every cold email.", href: "/settings", link: "Open Settings" });
     const ready = campaigns.filter((c) => c.status !== "draft" && c.instantly_campaign_id);
     if (!ready.length) blockers.push({ text: "No campaign is approved and synced yet.", href: "/campaigns", link: "Open campaigns" });
     for (const c of campaigns.filter((c) => c.status === "paused")) blockers.push({ text: `Campaign ${c.code} is paused.`, href: `/campaigns/${c.code}`, link: "Resume it" });
@@ -53,7 +52,6 @@ export async function boardStatus(channel: Channel) {
 export interface SetupState {
   mailbox: boolean;
   linkedin: boolean;
-  identity: boolean;
   campaign: boolean;
   sequence: boolean;
   lead: boolean;
@@ -76,7 +74,6 @@ export async function setupState(): Promise<SetupState> {
   return {
     mailbox: accounts.some((a) => a.channel === "email" && a.status === "ok"),
     linkedin: accounts.some((a) => a.channel === "linkedin" && a.status === "ok"),
-    identity: Boolean(s.postal_address && s.signature),
     campaign: campaigns.some((c) => c.status !== "draft" && c.instantly_campaign_id),
     sequence: s.linkedin_sequence_approved,
     lead: leads.length > 0,

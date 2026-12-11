@@ -14,7 +14,7 @@ export default async function Page() {
   const members = can(user.role, "team.manage") ? await db().list("profiles", {}, { orderBy: "created_at" }) : [];
   return (
     <>
-      <PageHeader title="Settings" description="Sending rules, compliance, alerts, AI and team access. Every change is logged." />
+      <PageHeader title="Settings" description="Sending rules, alerts, AI and team access. Every change is logged." />
       {manage && <KillSwitch paused={settings.sending_paused} />}
       <SettingsForm initial={settings} canEdit={manage} />
       {can(user.role, "team.manage") && <Team members={members} selfId={user.id} />}

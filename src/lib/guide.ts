@@ -34,7 +34,6 @@ export interface Track {
 }
 
 const DIALOG = "css:[role=dialog][aria-modal=true]";
-const BLOCK_INPUT = "css:input[placeholder^='One or many']";
 const SUBJECT = "css:input[placeholder='Subject 1']";
 const EMAIL_1 = "css:textarea[aria-label='Email 1']";
 const NOTE = "css:textarea[aria-label='Connection note']";
@@ -59,18 +58,11 @@ export const TRACKS = {
         body: "Press Sign in with Google or Microsoft, or fill in your name and address with a Google app password (not your normal password; the window shows how to get one) and press Connect mailbox. Already have it in Instantly? Close this window and press Sync accounts. Then press Next." },
       { title: "Connect LinkedIn", path: "/accounts?channel=linkedin", target: "button:Connect LinkedIn", done: "linkedin",
         body: "Press it and sign in on the secure page. You come back here with your profile listed, and the guide carries on." },
-      { title: "Write your signature", path: "/settings", target: "field:Email signature",
-        body: "This goes at the bottom of every email. Type your name, role and company.", example: "Jordan Lee\nBusiness Development, Ecomatrix Engineering" },
-      { title: "Add your postal address", path: "/settings", target: "field:Postal address", done: "identity",
-        body: "The law requires a real postal address in every cold email, so type your company's actual one.", example: "Unit 4, 120 King Street, Winnipeg, MB, Canada" },
-      { title: "Add your booking link", path: "/settings", target: "field:Booking link",
-        body: "Your calendar page, used in follow-up emails.", example: "https://calendly.com/your-name/30min" },
+      { title: "Add your name", path: "/settings", target: "field:Owner name",
+        body: "Emails are signed with this name. Type your own.", example: "Jordan Lee" },
       { title: "Choose where alerts go", path: "/settings", target: "field:Alert and approval email",
         body: "When someone replies, an alert is sent to this address. Use your own." },
       { title: "Save your details", path: "/settings", target: "button:Save settings", click: true, body: "Press Save settings." },
-      { title: "Block someone", path: "/suppression", target: BLOCK_INPUT,
-        body: "Clients and competitors go here so they are never contacted. Fill in the test value and press Add. You can remove it afterwards.",
-        fill: [[BLOCK_INPUT, "test-blocked@example.com"]] },
     ],
   },
   leadgen: {

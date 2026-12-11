@@ -3,12 +3,12 @@
 import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, CloudUpload, Pause, Play, Plus, Save, Trash2 } from "lucide-react";
-import { ActionButton, Field, Modal, Spinner, useAction } from "./client";
+import { ActionButton, Field, Modal, Spinner, useAction, useConfirm } from "./client";
 import { campaignAction, createCampaign, deleteCampaign, saveCampaign } from "@/lib/actions/workspace";
 import { mergeVars } from "@/lib/merge";
 import type { Campaign, Lead, Settings } from "@/lib/types";
 
-const FIELDS = ["first_name", "company", "hook", "city_or_region", "sector", "code", "booking_link", "sender_signature", "service", "campaign_one_liner", "proof_line"];
+const FIELDS = ["first_name", "company", "hook", "city_or_region", "sector", "code", "sender_signature", "service", "campaign_one_liner", "proof_line"];
 const fill = (t: string, v: Record<string, string>) => t.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k) => v[k] ?? "").replace(/\n{3,}/g, "\n\n");
 
 export function CampaignEditor({ initial, mailboxes, settings, sample, issues, canEdit }: {
@@ -18,6 +18,7 @@ export function CampaignEditor({ initial, mailboxes, settings, sample, issues, c
   const [step, setStep] = useState(0);
   const [dirty, setDirty] = useState(false);
   const { run, pending } = useAction();
+  const confirm = useConfirm();
   const router = useRouter();
   const set = (patch: Partial<Campaign>) => { setC((x) => ({ ...x, ...patch })); setDirty(true); };
 
@@ -48,7 +49,7 @@ export function CampaignEditor({ initial, mailboxes, settings, sample, issues, c
           {initial.status === "active" && <ActionButton action={() => campaignAction(c.id, "pause")}><Pause size={14} /> Pause</ActionButton>}
           {initial.status === "paused" && <ActionButton action={() => campaignAction(c.id, "activate")}><Play size={14} /> Resume</ActionButton>}
           {dirty && <span className="text-xs font-semibold text-amber-700">Unsaved changes</span>}
-          <button className="btn btn-sm ml-auto text-red-600" disabled={pending} onClick={() => window.confirm("Delete this campaign here and in Instantly? Its leads are removed from Instantly and the board, but stay in All leads.") && run(() => deleteCampaign(c.id), () => router.push("/campaigns"))}><Trash2 size={13} /> Delete campaign</button>
+          <button className="btn btn-sm ml-auto text-red-600" disabled={pending} onClick={async () => (await confirm("Delete this campaign here and in Instantly? Its leads are removed from Instantly and the board, but stay in All leads.")) && run(() => deleteCampaign(c.id), () => router.push("/campaigns"))}><Trash2 size={13} /> Delete campaign</button>
         </div>
       )}
       {issues.length > 0 && (

@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { FileUp, FlaskConical, History, Save, Send, Trash2 } from "lucide-react";
 import { ActionButton, Field, Spinner, useAction } from "./client";
+import { Select } from "./select";
 import { Badge } from "./ui";
 import { activatePrompt, deleteDocument, savePrompt, testAgent, toggleDocument, uploadDocument } from "@/lib/actions/workspace";
 import { LABELS, type Channel, type KnowledgeDoc, type PromptVersion } from "@/lib/types";
@@ -71,7 +72,7 @@ export function AgentStudio({ versions, docs, canEdit }: { versions: PromptVersi
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 font-semibold"><FlaskConical size={16} /> Test the agent</h2>
             <div className="flex gap-2">
-              <select className="input !w-auto" value={channel} onChange={(e) => setChannel(e.target.value as Channel)} aria-label="Channel"><option value="email">Email</option><option value="linkedin">LinkedIn</option></select>
+              <Select className="input !w-auto" value={channel} onChange={(e) => setChannel(e.target.value as Channel)} aria-label="Channel"><option value="email">Email</option><option value="linkedin">LinkedIn</option></Select>
               <button className="btn-ghost btn-sm" onClick={() => { setTurns([]); setVerdict(null); }}>Reset</button>
             </div>
           </div>

@@ -3,7 +3,8 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, Download, ExternalLink, MailSearch, Send, Square, Trash2, UserSearch, X } from "lucide-react";
-import { Field, Modal, Spinner, useAction } from "./client";
+import { Field, Modal, Spinner, useAction, useConfirm } from "./client";
+import { Select } from "./select";
 import { Linkedin, Mail } from "./icons";
 import { Badge, Empty, type Tone } from "./ui";
 import { addProspects, deleteSearch, dismissProspects, findMore, stopSearch } from "@/lib/actions/leadgen";
@@ -44,6 +45,7 @@ function useProgress(run: LeadRun) {
 export function RunResults({ run, rows, campaigns }: { run: LeadRun; rows: Prospect[]; campaigns: { id: string; code: string; name: string }[] }) {
   const router = useRouter();
   const { run: act, pending } = useAction();
+  const confirm = useConfirm();
   const progressError = useProgress(run);
   const [view, setView] = useState<"person" | "company">("person");
   const [filter, setFilter] = useState({ tier: "fit", service: "", contact: "", status: "new", q: "" });
@@ -106,7 +108,7 @@ export function RunResults({ run, rows, campaigns }: { run: LeadRun; rows: Prosp
           {run.status === "running" ? (
             <button className="btn-danger btn-sm" disabled={pending} onClick={() => act(() => stopSearch(run.id))}><Square size={12} /> Stop</button>
           ) : (
-            <button className="btn-ghost btn-sm" disabled={pending} aria-label="Delete search" onClick={() => window.confirm("Delete this search and its results? Leads already saved are kept.") && act(() => deleteSearch(run.id), () => router.push("/lead-generator"))}><Trash2 size={13} /></button>
+            <button className="btn-ghost btn-sm" disabled={pending} aria-label="Delete search" onClick={async () => (await confirm("Delete this search and its results? Leads already saved are kept.")) && act(() => deleteSearch(run.id), () => router.push("/lead-generator"))}><Trash2 size={13} /></button>
           )}
         </div>
 
@@ -148,27 +150,27 @@ export function RunResults({ run, rows, campaigns }: { run: LeadRun; rows: Prosp
           ))}
         </div>
         <input className="input min-w-40 flex-1" placeholder="Search results" value={filter.q} onChange={(e) => set({ q: e.target.value })} />
-        <select className="input !w-auto" aria-label="Fit" value={filter.tier} onChange={(e) => set({ tier: e.target.value })}>
+        <Select className="input !w-auto" aria-label="Fit" value={filter.tier} onChange={(e) => set({ tier: e.target.value })}>
           <option value="fit">Strong and possible fit</option>
           <option value="all">Every score</option>
           {(Object.keys(TIERS) as Tier[]).map((t) => <option key={t} value={t}>{TIERS[t].label}</option>)}
-        </select>
-        <select className="input !w-auto" aria-label="Service" value={filter.service} onChange={(e) => set({ service: e.target.value })}>
+        </Select>
+        <Select className="input !w-auto" aria-label="Service" value={filter.service} onChange={(e) => set({ service: e.target.value })}>
           <option value="">All services</option>
           {run.config.services.map((s) => <option key={s} value={s}>Service {s}</option>)}
-        </select>
-        <select className="input !w-auto" aria-label="Contact details" value={filter.contact} onChange={(e) => set({ contact: e.target.value })}>
+        </Select>
+        <Select className="input !w-auto" aria-label="Contact details" value={filter.contact} onChange={(e) => set({ contact: e.target.value })}>
           <option value="">Any contact details</option>
           <option value="email">Has email</option>
           <option value="linkedin">Has LinkedIn</option>
           <option value="both">Has both</option>
-        </select>
-        <select className="input !w-auto" aria-label="Status" value={filter.status} onChange={(e) => set({ status: e.target.value })}>
+        </Select>
+        <Select className="input !w-auto" aria-label="Status" value={filter.status} onChange={(e) => set({ status: e.target.value })}>
           <option value="new">Not yet used</option>
           <option value="added">Added</option>
           <option value="dismissed">Dismissed</option>
           <option value="all">All</option>
-        </select>
+        </Select>
       </div>
 
       {ids.length > 0 && (
@@ -179,10 +181,10 @@ export function RunResults({ run, rows, campaigns }: { run: LeadRun; rows: Prosp
           <button className="btn-ghost btn-sm" disabled={pending} onClick={() => setFunnel({ email: true, linkedin: true })}><Send size={13} /> Both</button>
           {view === "company" && <button className="btn-ghost btn-sm" disabled={pending || run.status === "running"} onClick={() => act(() => findMore(run.id, ids, "people"), clear)}><UserSearch size={13} /> Find contacts</button>}
           <button className="btn-ghost btn-sm" disabled={pending || run.status === "running"} onClick={() => act(() => findMore(run.id, ids, "emails"), clear)}><MailSearch size={13} /> Find emails</button>
-          <select className="input !w-auto !py-1.5 !text-xs" value="" aria-label="Dismiss with a reason" disabled={pending} onChange={(e) => e.target.value && act(() => dismissProspects(ids, e.target.value), clear)}>
+          <Select className="input !w-auto !py-1.5 !text-xs" value="" aria-label="Dismiss with a reason" disabled={pending} onChange={(e) => e.target.value && act(() => dismissProspects(ids, e.target.value), clear)}>
             <option value="">Dismiss because…</option>
             {DISMISS_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
-          </select>
+          </Select>
           <button className="btn btn-sm text-muted" onClick={clear}><X size={13} /> Clear</button>
           {ids.length < shown.length && <button className="btn btn-sm text-brand-600 underline" onClick={() => setSelected(new Set(shown.map((p) => p.id)))}>Select all {shown.length}</button>}
           {pending && <Spinner />}
@@ -287,11 +289,11 @@ export function RunResults({ run, rows, campaigns }: { run: LeadRun; rows: Prosp
           {funnel.email && (
             <>
               <Field label="Email campaign">
-                <select className="input" value={campaign} onChange={(e) => setCampaign(e.target.value)}>
+                <Select className="input" value={campaign} onChange={(e) => setCampaign(e.target.value)}>
                   {lettered && <option value="auto">Match each person to their service</option>}
                   {!campaigns.length && <option value="">No campaigns yet: create one first</option>}
                   {campaigns.map((c) => <option key={c.id} value={c.id}>{c.code}. {c.name}</option>)}
-                </select>
+                </Select>
               </Field>
               <p className="mt-2 text-xs text-muted">People with no email, or a risky or invalid one, are left off the email board.</p>
             </>

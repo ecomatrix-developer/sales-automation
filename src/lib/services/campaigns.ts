@@ -8,9 +8,8 @@ import type { Campaign, Settings } from "../types";
 
 /** Our merge fields → Instantly variables. Per-lead values travel as custom variables. */
 function toInstantly(text: string, s: Settings, campaign: Campaign) {
-  const signature = [s.signature, s.postal_address].filter(Boolean).join("\n");
   return text
-    .replace(/\{\{sender_signature\}\}/g, signature)
+    .replace(/\{\{sender_signature\}\}/g, s.owner_name)
     .replace(/\{\{first_name\}\}/g, "{{firstName}}")
     .replace(/\{\{company\}\}/g, "{{companyName}}")
     .replace(/\{\{service\}\}/g, campaign.service)
@@ -26,9 +25,8 @@ export function campaignChecks(c: Campaign, s: Settings): string[] {
   if (!c.subjects.filter(Boolean).length) issues.push("Add a subject line for email 1.");
   if (!c.sender_emails.length) issues.push("Choose at least one sending mailbox.");
   if (!s.send_days.length) issues.push("Tick at least one sending day on the Automation page.");
-  if (!s.postal_address) issues.push("Add the postal address in Settings (required in every cold email).");
   if (c.steps[0] && /\{\{booking_link\}\}|https?:\/\//.test(c.steps[0].body)) issues.push("Email 1 must not contain links.");
-  if (!s.booking_link && c.steps.some((x) => x.body.includes("{{booking_link}}"))) issues.push("Add the booking link in Settings.");
+  if (!s.booking_link && c.steps.some((x) => x.body.includes("{{booking_link}}"))) issues.push("Replace {{booking_link}} in the emails with your actual link.");
   if (c.steps.some((x, i) => i > 0 && x.day <= c.steps[i - 1].day)) issues.push("Each step needs a later day than the one before.");
   return issues;
 }
@@ -98,7 +96,7 @@ export async function approveCampaign(id: string, actor: string) {
   await setCampaignStatus(id, "approved", actor);
 }
 
-/** After a change to the schedule, signature or limit, Instantly needs the new version. */
+/** After a change to the schedule, sender name or limit, Instantly needs the new version. */
 export async function resyncCampaigns(actor: string) {
   const failed: string[] = [];
   for (const c of await db().list("campaigns")) {

@@ -35,7 +35,7 @@ export function mergeVars(lead: Lead, campaign: Service, s: Settings): Record<st
     campaign_one_liner: oneLiner,
     proof_line: campaign.proof_line || GENERIC.proof_line,
     booking_link: s.booking_link,
-    sender_signature: [s.signature, s.postal_address].filter(Boolean).join("\n"),
+    sender_signature: s.owner_name,
   };
   base.hook = lead.hook || opener.replace(/\{\{company\}\}/g, base.company);
   return base;

@@ -80,7 +80,6 @@ export async function startAutomation(enrollmentIds: string[], actor: string, dr
         : campaign.status === "draft" ? `campaign ${campaign.code} is not approved yet`
         : campaign.status === "paused" ? `campaign ${campaign.code} is paused`
         : !campaign.instantly_campaign_id ? `campaign ${campaign.code} is not synced to Instantly`
-        : !settings.postal_address ? "add the postal address in Settings (required by CASL / CAN-SPAM)"
         : null;
     const reason =
       (await suppressionReason(lead)) ??
@@ -228,7 +227,7 @@ export async function moveStage(enrollmentId: string, stage: Stage, actor: strin
   const e = await db().get("enrollments", { id: enrollmentId });
   if (!e) throw new Error("Card not found.");
   if (e.stage === stage) return;
-  if (e.stage === "dnd") throw new Error("This person is on do-not-contact. Remove them from that list first.");
+  if (e.stage === "dnd") throw new Error("This person asked not to be contacted, so they cannot be restarted.");
   if (stage === "dnd") {
     const lead = await db().get("leads", { id: e.lead_id });
     if (lead) await markDoNotContact(lead, "marked do not disturb", actor);

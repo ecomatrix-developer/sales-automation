@@ -2,12 +2,13 @@
 
 import { useState } from "react";
 import { Check, Plus, Save, Trash2 } from "lucide-react";
-import { Field, Spinner, useAction } from "./client";
+import { Field, Spinner, useAction, useConfirm } from "./client";
+import { Select } from "./select";
 import { saveSequence } from "@/lib/actions/leadgen";
 import { mergeVars, serviceFor } from "@/lib/merge";
 import type { Campaign, Lead, LinkedinSequence, Settings } from "@/lib/types";
 
-const FIELDS = ["first_name", "company", "hook", "city_or_region", "sector", "service", "campaign_one_liner", "proof_line", "booking_link"];
+const FIELDS = ["first_name", "company", "hook", "city_or_region", "sector", "service", "campaign_one_liner", "proof_line"];
 const fill = (t: string, v: Record<string, string>) => t.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k) => v[k] ?? "").replace(/\n{3,}/g, "\n\n");
 
 export function SequenceEditor({ settings, campaigns, samples, canEdit }: { settings: Settings; campaigns: Campaign[]; samples: Lead[]; canEdit: boolean }) {
@@ -16,6 +17,7 @@ export function SequenceEditor({ settings, campaigns, samples, canEdit }: { sett
   const [sampleId, setSampleId] = useState(samples[0]?.id ?? "");
   const [dirty, setDirty] = useState(false);
   const { run, pending } = useAction();
+  const confirm = useConfirm();
 
   const touches = [{ day: 0, body: seq.note }, ...seq.messages];
   const index = Math.min(step, touches.length - 1);
@@ -37,7 +39,7 @@ export function SequenceEditor({ settings, campaigns, samples, canEdit }: { sett
       {canEdit && (
         <div className="glass flex flex-wrap items-center gap-2 p-3">
           <button className="btn-ghost" disabled={pending || !dirty} onClick={() => save(false)}>{pending ? <Spinner /> : <Save size={14} />} Save draft</button>
-          <button className="btn-gold" disabled={pending || (!dirty && settings.linkedin_sequence_approved)} onClick={() => window.confirm("Approve these LinkedIn messages for sending?") && save(true)}><Check size={14} /> Save and approve</button>
+          <button className="btn-gold" disabled={pending || (!dirty && settings.linkedin_sequence_approved)} onClick={async () => (await confirm("Approve these LinkedIn messages for sending?")) && save(true)}><Check size={14} /> Save and approve</button>
           {dirty && <span className="text-xs font-semibold text-amber-700">Unsaved changes. Saving without approval stops LinkedIn sending.</span>}
         </div>
       )}
@@ -70,10 +72,10 @@ export function SequenceEditor({ settings, campaigns, samples, canEdit }: { sett
         <div className="glass min-w-0 p-4">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold">Preview</h2>
-            <select className="input !w-auto max-w-full" value={sampleId} onChange={(e) => setSampleId(e.target.value)} aria-label="Preview for">
+            <Select className="input !w-auto max-w-full" value={sampleId} onChange={(e) => setSampleId(e.target.value)} aria-label="Preview for">
               {samples.map((s) => <option key={s.id} value={s.id}>{s.first_name} {s.last_name} · {s.company}</option>)}
               {!samples.length && <option value="">No leads yet</option>}
-            </select>
+            </Select>
           </div>
           <p className="rounded-xl border border-white bg-white p-4 text-sm leading-relaxed whitespace-pre-wrap">{fill(current.body, vars)}</p>
           <p className="mt-2 text-xs text-muted">Service wording follows each person&apos;s matched service, so one sequence reads correctly for everyone.</p>

@@ -32,8 +32,7 @@ To preview the owner's approval screen (what the alert email links to), open htt
 | `/linkedin-sequence` | The one LinkedIn sequence: connection note and messages, with approval |
 | `/reply-agent` | Master prompt with versions, knowledge documents, test chat |
 | `/accounts` | Instantly mailboxes, LinkedIn accounts, integration status |
-| `/suppression` | Do-not-contact list |
-| `/settings` | Kill switch, sending rules, signature, alerts, team |
+| `/settings` | Kill switch, sending rules, alerts, team |
 
 The LinkedIn board has its own columns: Request sent, Request accepted, Request declined, Message sent and Follow-up sent. Acceptances arrive by webhook or by the 10-minute sync (LinkedIn can take up to 8 hours). There is no "declined" event, so a daily job marks a request declined once it has left the pending list and the person is not a connection.
 
@@ -124,8 +123,7 @@ Edit [supabase/cron.sql](supabase/cron.sql) with your app URL and `CRON_SECRET`,
 
 ### 7. Before the first send
 
-- **Settings:** add the postal address, check the signature, booking link and owner email.
-- **Do not contact:** add existing clients, partners and competitors.
+- **Settings:** check the owner name (emails are signed with it) and the alert email.
 - **Ideal customer:** check the countries, exclusions and scoring rules.
 - **Campaigns:** review the copy, pick sending mailboxes, approve, sync to Instantly.
 - **LinkedIn messages:** review and approve. Nothing is sent on LinkedIn until then.

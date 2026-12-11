@@ -4,7 +4,7 @@ import { run } from "./run";
 import { requirePermission } from "../auth";
 import { adminClient, db } from "../db";
 import { env, integrationStatus, isDemo } from "../env";
-import { getSettings, log, now, saveSettings, suppress } from "../core";
+import { getSettings, log, now, saveSettings } from "../core";
 import { removeFromInstantly } from "../services/automation";
 import { instantly } from "../integrations/instantly";
 import { button, emailShell, esc, mailReady, sendMail } from "../integrations/mailer";
@@ -16,7 +16,7 @@ import { syncCampaignLeads, syncInbox, syncSentEmails } from "../services/events
 import { recordHeartbeat } from "../services/readiness";
 import { guardrailWarnings } from "../services/replies";
 import { extractText } from "../services/documents";
-import type { Campaign, Channel, Role, Settings, Suppression } from "../types";
+import type { Campaign, Channel, Role, Settings } from "../types";
 
 /* --------------------------------------------------------------- Campaigns */
 
@@ -161,31 +161,6 @@ export async function deleteDocument(id: string) {
   });
 }
 
-/* ------------------------------------------------------------- Suppression */
-
-export async function addSuppression(kind: Suppression["kind"], values: string, reason: string) {
-  return run(async () => {
-    const user = await requirePermission("settings.manage");
-    const list = values.split(/[\s,;]+/).map((v) => v.trim()).filter(Boolean);
-    if (!list.length) throw new Error("Enter at least one value.");
-    for (const v of list) {
-      const value = kind === "linkedin" ? v.replace(/^.*linkedin\.com\/in\//i, "").replace(/\/.*$/, "") : v.replace(/^@/, "");
-      await suppress(kind, value, reason);
-    }
-    await log(user.name, "suppression.added", "suppression", null, `${list.length} ${kind}`);
-    return `${list.length} added to do-not-contact.`;
-  });
-}
-
-export async function removeSuppression(id: string) {
-  return run(async () => {
-    const user = await requirePermission("settings.manage");
-    await db().remove("suppression", { id });
-    await log(user.name, "suppression.removed", "suppression", id);
-    return "Removed.";
-  });
-}
-
 /* ---------------------------------------------------------------- Settings */
 
 export async function updateSettings(patch: Partial<Settings>) {
@@ -200,7 +175,7 @@ export async function updateSettings(patch: Partial<Settings>) {
     const { sending_paused: _ignored, ...rest } = patch;
     await saveSettings(rest);
     await log(user.name, "settings.saved", "workspace", null, Object.keys(rest).join(", "));
-    const affectsEmail = ["window_start", "window_end", "send_days", "timezone", "email_daily_limit", "signature", "postal_address", "booking_link"] as const;
+    const affectsEmail = ["window_start", "window_end", "send_days", "timezone", "email_daily_limit", "owner_name"] as const;
     const changed = affectsEmail.some((k) => k in rest && JSON.stringify(rest[k]) !== JSON.stringify(previous[k]));
     const failed = changed ? await resyncCampaigns(user.name) : [];
     return failed.length ? `Saved. Instantly was not updated for ${failed.join("; ")}` : "Settings saved.";
