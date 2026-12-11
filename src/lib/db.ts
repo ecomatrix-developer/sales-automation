@@ -173,7 +173,7 @@ let cached: Db | null = null;
 
 export function adminClient(): SupabaseClient {
   if (!env.supabaseUrl || !env.supabaseServiceKey)
-    throw new Error("Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.");
+    throw new Error("Supabase is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.");
   return createClient(env.supabaseUrl, env.supabaseServiceKey, { auth: { persistSession: false } });
 }
 

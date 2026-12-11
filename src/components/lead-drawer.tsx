@@ -6,7 +6,7 @@ import { Field, Modal, Spinner, useAction } from "./client";
 import { DraftEditor, Thread } from "./draft-editor";
 import { Badge, StageBadge, scoreTone } from "./ui";
 import { Linkedin, Mail } from "./icons";
-import { doNotContact, getLeadDetail, researchLeads, updateLead } from "@/lib/actions/leads";
+import { deleteLeads, doNotContact, getLeadDetail, removeFromBoard, researchLeads, updateLead } from "@/lib/actions/leads";
 import type { Channel } from "@/lib/types";
 
 type Detail = NonNullable<Awaited<ReturnType<typeof getLeadDetail>>>;
@@ -50,6 +50,12 @@ export function LeadDrawer({ leadId, initialTab = "details", onClose }: { leadId
                 {e.channel === "linkedin" ? "LinkedIn" : `${campaignOf(e.campaign_id)?.code}. ${campaignOf(e.campaign_id)?.name}`}
                 <StageBadge stage={e.stage} />
                 {e.last_error && <span className="text-red-600">{e.last_error}</span>}
+                {detail.canEdit && (
+                  <button className="font-semibold text-red-600 underline" disabled={pending}
+                    onClick={() => window.confirm(`Remove from the ${e.channel === "email" ? "email board and from Instantly" : "LinkedIn board"}? Nothing more is sent. The lead stays in All leads.`) && run(() => removeFromBoard([e.id]), reload)}>
+                    Remove
+                  </button>
+                )}
               </span>
             ))}
           </div>
@@ -92,6 +98,10 @@ export function LeadDrawer({ leadId, initialTab = "details", onClose }: { leadId
                   <button className="btn-primary" disabled={pending}>Save changes</button>
                   <button type="button" className="btn-ghost" disabled={pending} onClick={() => run(() => researchLeads([lead.id]), reload)}>{pending && <Spinner />} Research with AI</button>
                   <button type="button" className="btn-danger" disabled={pending} onClick={() => window.confirm("Never contact this person again on either channel?") && run(() => doNotContact(lead.id, "manual"), reload)}>Do not contact</button>
+                  {detail.canDelete && (
+                    <button type="button" className="btn btn-sm ml-auto text-red-600" disabled={pending}
+                      onClick={() => window.confirm("Delete this lead and their history, here and in Instantly?") && run(() => deleteLeads([lead.id]), onClose)}>Delete lead</button>
+                  )}
                 </div>
               )}
             </form>
@@ -99,9 +109,27 @@ export function LeadDrawer({ leadId, initialTab = "details", onClose }: { leadId
 
           {(tab === "email" || tab === "linkedin") && (
             <div className="space-y-4">
+              <h3 className="text-sm font-semibold">Conversation</h3>
               <Thread messages={detail.messages.filter((m) => m.channel === tab)} />
               {detail.drafts.filter((d) => d.channel === tab).map((d) => (
                 <DraftEditor key={`${d.id}-${version}`} draft={d} canSend={detail.canSend} onDone={reload} />
+              ))}
+              {detail.sequences.filter((q) => q.channel === tab).map((q) => (
+                <section key={q.title} className="border-t border-brand-100 pt-4">
+                  <h3 className="mb-2 text-sm font-semibold">{q.title}</h3>
+                  <ol className="space-y-2">
+                    {q.steps.map((s) => (
+                      <li key={s.label} className="rounded-xl border border-brand-100 bg-white/70 p-3 text-sm">
+                        <p className="mb-1 flex flex-wrap items-center gap-2 text-xs font-semibold text-brand-700">
+                          {s.label} <span className="font-normal text-muted">{s.when}</span>
+                          <span className="ml-auto"><Badge tone={s.sent ? "good" : "plain"}>{s.sent ? "Sent" : "Not sent yet"}</Badge></span>
+                        </p>
+                        {s.subject && <p className="mb-1 font-semibold">{s.subject}</p>}
+                        <p className="leading-relaxed whitespace-pre-wrap">{s.body}</p>
+                      </li>
+                    ))}
+                  </ol>
+                </section>
               ))}
             </div>
           )}

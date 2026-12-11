@@ -5,11 +5,15 @@ import { requirePermission } from "../auth";
 import { adminClient, db } from "../db";
 import { env, integrationStatus, isDemo } from "../env";
 import { getSettings, log, now, saveSettings, suppress } from "../core";
+import { removeFromInstantly } from "../services/automation";
 import { instantly } from "../integrations/instantly";
-import { unipile } from "../integrations/unipile";
 import { button, emailShell, esc, mailReady, sendMail } from "../integrations/mailer";
 import { draftReply, type AgentReply } from "../integrations/ai";
-import { pauseEverything, setCampaignStatus, syncCampaign } from "../services/campaigns";
+import { approveCampaign, pauseEverything, resyncCampaigns, setCampaignStatus, syncCampaign } from "../services/campaigns";
+import { runLinkedin } from "../services/linkedin";
+import { syncLinkedin } from "../services/linkedin-sync";
+import { syncCampaignLeads, syncInbox, syncSentEmails } from "../services/events";
+import { recordHeartbeat } from "../services/readiness";
 import { guardrailWarnings } from "../services/replies";
 import { extractText } from "../services/documents";
 import type { Campaign, Channel, Role, Settings, Suppression } from "../types";
@@ -28,7 +32,13 @@ export async function saveCampaign(id: string, patch: Partial<Campaign>) {
     if (current.status !== "draft") delete clean.tracking_name;
     await db().update("campaigns", { id }, clean);
     await log(user.name, "campaign.saved", "campaign", id);
-    return "Campaign saved. Sync again so Instantly gets the new email copy.";
+    if (!current.instantly_campaign_id) return "Campaign saved.";
+    try {
+      await syncCampaign(id, user.name);
+      return "Campaign saved and sent to Instantly.";
+    } catch (e) {
+      return `Saved here, but Instantly was not updated: ${(e as Error).message}`;
+    }
   });
 }
 
@@ -36,10 +46,50 @@ export async function campaignAction(id: string, action: "approve" | "sync" | "p
   return run(async () => {
     const user = await requirePermission("campaigns.manage");
     if (action === "sync") await syncCampaign(id, user.name);
-    if (action === "approve") await setCampaignStatus(id, "approved", user.name);
+    if (action === "approve") await approveCampaign(id, user.name);
     if (action === "pause") await setCampaignStatus(id, "paused", user.name);
     if (action === "activate") await setCampaignStatus(id, "active", user.name);
-    return { sync: "Synced to Instantly.", approve: "Campaign approved.", pause: "Campaign paused.", activate: "Campaign active." }[action];
+    return { sync: "Synced to Instantly.", approve: "Campaign approved and synced to Instantly.", pause: "Campaign paused.", activate: "Campaign active." }[action];
+  });
+}
+
+export async function createCampaign(name: string, audience: string, service: string) {
+  return run<string>(async () => {
+    const user = await requirePermission("campaigns.manage");
+    if (!name.trim() || !service.trim()) throw new Error("Give the campaign a name and the service it offers.");
+    const taken = new Set((await db().list("campaigns")).map((c) => c.code));
+    // Numbers, so a campaign is never mistaken for one of the lettered services.
+    let number = 1;
+    while (taken.has(String(number))) number++;
+    const code = String(number);
+    const [campaign] = await db().insert("campaigns", [{
+      code, name: name.trim(), audience: audience.trim(), service: service.trim(), tracking_name: "", one_liner: "", default_hook: "I came across {{company}} and wanted to reach out.",
+      sector_default: "", code_default: "", proof_line: "", subjects: ["{{first_name}}, a question about {{company}}"],
+      steps: [
+        { day: 1, subject: "", body: "Hi {{first_name}},\n\n{{hook}}\n\nWe help with {{service}}. Is that something {{company}} needs support with?\n\n{{sender_signature}}" },
+        { day: 4, subject: "", body: "Hi {{first_name}},\n\nJust following up. If {{service}} is on your list this quarter, I am happy to share how we would approach it.\n\n{{sender_signature}}" },
+        { day: 10, subject: "", body: "Hi {{first_name}},\n\nI will leave it here. If someone else at {{company}} looks after {{service}}, I would be grateful for a name.\n\n{{sender_signature}}" },
+      ],
+      sender_emails: [], daily_limit: 20, status: "draft", instantly_campaign_id: null, synced_at: null, created_at: now(),
+    }]);
+    await log(user.name, "campaign.created", "campaign", campaign.id, name);
+    return { message: "Campaign created. Write the emails, then approve and sync.", data: campaign.code };
+  });
+}
+
+export async function deleteCampaign(id: string) {
+  return run(async () => {
+    const user = await requirePermission("campaigns.manage");
+    const c = await db().get("campaigns", { id });
+    if (!c) throw new Error("Campaign not found.");
+    // Its people are taken out of Instantly and off the board; they stay in All leads.
+    const cards = await db().list("enrollments", { campaign_id: id });
+    await removeFromInstantly(cards);
+    if (!isDemo && c.instantly_campaign_id) await instantly.deleteCampaign(c.instantly_campaign_id);
+    await db().remove("enrollments", { campaign_id: id });
+    await db().remove("campaigns", { id });
+    await log(user.name, "campaign.deleted", "campaign", id, `${c.name} (${cards.length} lead(s) removed)`);
+    return `Campaign deleted here and in Instantly.${cards.length ? ` ${cards.length} lead(s) are still in All leads.` : ""}`;
   });
 }
 
@@ -111,81 +161,6 @@ export async function deleteDocument(id: string) {
   });
 }
 
-/* ---------------------------------------------------------------- Accounts */
-
-export async function refreshAccounts() {
-  return run(async () => {
-    await requirePermission("integrations.manage");
-    if (isDemo) return "Demo mode uses sample accounts.";
-    const status = integrationStatus();
-    if (!status.instantly && !status.unipile) throw new Error("Add the Instantly and Unipile keys first.");
-    const found: { channel: Channel; external_id: string; name: string; status: string }[] = [];
-    if (status.instantly)
-      for (const a of (await instantly.listAccounts()).items ?? [])
-        found.push({ channel: "email", external_id: a.email, name: `${a.first_name} ${a.last_name}`.trim() || a.email, status: a.status === 1 ? "ok" : a.status === 2 ? "paused" : "error" });
-    if (status.unipile)
-      for (const a of (await unipile.listAccounts()).items ?? [])
-        if (a.type === "LINKEDIN")
-          found.push({ channel: "linkedin", external_id: a.id, name: a.name, status: (a.sources ?? []).every((s) => s.status === "OK") ? "ok" : "error" });
-    const existing = await db().list("accounts");
-    for (const f of found) {
-      const hit = existing.find((e) => e.channel === f.channel && e.external_id === f.external_id);
-      if (hit) await db().update("accounts", { id: hit.id }, { name: f.name, status: f.status });
-      else await db().insert("accounts", [{ ...f, enabled: true, daily_cap: null, cap_date: null, invites_today: 0, messages_today: 0, next_send_after: null, created_at: now() }]);
-    }
-    return `${found.length} account(s) synced.`;
-  });
-}
-
-export async function connectLinkedin() {
-  return run<string>(async () => {
-    const user = await requirePermission("integrations.manage");
-    if (isDemo) throw new Error("Connect Supabase and Unipile to add real accounts.");
-    if (!env.webhookSecret) throw new Error("Set WEBHOOK_SECRET first.");
-    const { url } = await unipile.hostedAuthLink({
-      name: user.name,
-      notify_url: `${env.appUrl}/api/webhooks/unipile-account?secret=${encodeURIComponent(env.webhookSecret)}`,
-      success_redirect_url: `${env.appUrl}/accounts?connected=1`,
-    });
-    return { message: "Opening the secure LinkedIn connection page.", data: url };
-  });
-}
-
-export async function toggleAccount(id: string, enabled: boolean) {
-  return run(async () => {
-    await requirePermission("integrations.manage");
-    await db().update("accounts", { id }, { enabled });
-    return enabled ? "Account enabled." : "Account disabled.";
-  });
-}
-
-export async function registerWebhooks() {
-  return run(async () => {
-    const user = await requirePermission("integrations.manage");
-    if (isDemo) throw new Error("Not available in demo mode.");
-    if (!env.webhookSecret) throw new Error("Set WEBHOOK_SECRET first.");
-    if (!env.appUrl.startsWith("https://")) throw new Error("Set NEXT_PUBLIC_APP_URL to the public https address first.");
-    const done: string[] = [];
-    let note = "";
-    if (integrationStatus().instantly) {
-      try {
-        await instantly.createWebhook(`${env.appUrl}/api/webhooks/instantly`, env.webhookSecret);
-        done.push("Instantly");
-      } catch (e) {
-        // Instantly webhooks need Hypergrowth; the 10-minute sync covers Growth.
-        note = ` Instantly did not accept a webhook (${(e as Error).message.slice(0, 80)}). The scheduled sync keeps email status up to date instead.`;
-      }
-    }
-    if (integrationStatus().unipile) {
-      for (const source of ["messaging", "users", "account_status"] as const)
-        await unipile.createWebhook(source, `${env.appUrl}/api/webhooks/unipile`, env.webhookSecret);
-      done.push("Unipile");
-    }
-    await log(user.name, "webhooks.registered", "workspace", null, done.join(", "));
-    return (done.length ? `Webhooks registered for ${done.join(" and ")}. Run this once only.` : "No webhooks registered.") + note;
-  });
-}
-
 /* ------------------------------------------------------------- Suppression */
 
 export async function addSuppression(kind: Suppression["kind"], values: string, reason: string) {
@@ -216,14 +191,19 @@ export async function removeSuppression(id: string) {
 export async function updateSettings(patch: Partial<Settings>) {
   return run(async () => {
     const user = await requirePermission("settings.manage");
-    const next = { ...(await getSettings()), ...patch };
+    const previous = await getSettings();
+    const next = { ...previous, ...patch };
     if (next.linkedin_cap_min < 1 || next.linkedin_cap_max > 25 || next.linkedin_cap_min > next.linkedin_cap_max)
       throw new Error("LinkedIn daily caps must be between 1 and 25, with minimum below maximum.");
+    if (next.window_start >= next.window_end) throw new Error("The sending window must open before it closes.");
     if (next.email_daily_limit < 1 || next.email_daily_limit > 100) throw new Error("Email daily limit must be between 1 and 100.");
     const { sending_paused: _ignored, ...rest } = patch;
     await saveSettings(rest);
     await log(user.name, "settings.saved", "workspace", null, Object.keys(rest).join(", "));
-    return "Settings saved. Re-sync campaigns if the schedule, limit or signature changed.";
+    const affectsEmail = ["window_start", "window_end", "send_days", "timezone", "email_daily_limit", "signature", "postal_address", "booking_link"] as const;
+    const changed = affectsEmail.some((k) => k in rest && JSON.stringify(rest[k]) !== JSON.stringify(previous[k]));
+    const failed = changed ? await resyncCampaigns(user.name) : [];
+    return failed.length ? `Saved. Instantly was not updated for ${failed.join("; ")}` : "Settings saved.";
   });
 }
 
@@ -236,6 +216,23 @@ export async function setSending(paused: boolean) {
       await log(user.name, "sending.resumed", "workspace");
     }
     return paused ? "All sending is paused." : "Sending is on. Paused campaigns must be re-activated one by one.";
+  });
+}
+
+/** Does one round of the background work now instead of waiting for the timer. */
+export async function runNow() {
+  return run(async () => {
+    await requirePermission("automation.run");
+    if (isDemo) return "Demo mode never contacts anyone.";
+    await recordHeartbeat();
+    const status = integrationStatus();
+    const problems: string[] = [];
+    const attempt = async <T,>(label: string, job: () => Promise<T>) => job().catch((e: Error) => void problems.push(`${label}: ${e.message}`));
+    if (status.instantly) await attempt("Email", () => syncInbox().then(() => syncSentEmails()).then(syncCampaignLeads));
+    if (status.unipile) await attempt("LinkedIn replies", syncLinkedin);
+    const linkedin = status.unipile ? await attempt("LinkedIn sending", runLinkedin) : undefined;
+    const sent = linkedin && "sent" in linkedin ? `${linkedin.sent} LinkedIn action(s) sent.` : linkedin && "skipped" in linkedin ? `LinkedIn: ${linkedin.skipped}.` : "";
+    return [problems.length ? problems.join("; ") : "Checked for replies and updates.", sent].filter(Boolean).join(" ");
   });
 }
 

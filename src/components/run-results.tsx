@@ -50,7 +50,8 @@ export function RunResults({ run, rows, campaigns }: { run: LeadRun; rows: Prosp
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null);
   const [funnel, setFunnel] = useState<null | { email: boolean; linkedin: boolean }>(null);
-  const [campaign, setCampaign] = useState("auto");
+  const lettered = campaigns.some((c) => /^[A-F]$/.test(c.code));
+  const [campaign, setCampaign] = useState(lettered ? "auto" : campaigns[0]?.id ?? "");
   const [page, setPage] = useState(0);
 
   const set = (patch: Partial<typeof filter>) => {
@@ -287,7 +288,8 @@ export function RunResults({ run, rows, campaigns }: { run: LeadRun; rows: Prosp
             <>
               <Field label="Email campaign">
                 <select className="input" value={campaign} onChange={(e) => setCampaign(e.target.value)}>
-                  <option value="auto">Match each person to their service</option>
+                  {lettered && <option value="auto">Match each person to their service</option>}
+                  {!campaigns.length && <option value="">No campaigns yet: create one first</option>}
                   {campaigns.map((c) => <option key={c.id} value={c.id}>{c.code}. {c.name}</option>)}
                 </select>
               </Field>

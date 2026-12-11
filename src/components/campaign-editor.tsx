@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Check, CloudUpload, Pause, Play, Plus, Save, Trash2 } from "lucide-react";
-import { ActionButton, Field, Spinner, useAction } from "./client";
-import { campaignAction, saveCampaign } from "@/lib/actions/workspace";
+import { ActionButton, Field, Modal, Spinner, useAction } from "./client";
+import { campaignAction, createCampaign, deleteCampaign, saveCampaign } from "@/lib/actions/workspace";
 import { mergeVars } from "@/lib/merge";
 import type { Campaign, Lead, Settings } from "@/lib/types";
 
@@ -17,6 +18,7 @@ export function CampaignEditor({ initial, mailboxes, settings, sample, issues, c
   const [step, setStep] = useState(0);
   const [dirty, setDirty] = useState(false);
   const { run, pending } = useAction();
+  const router = useRouter();
   const set = (patch: Partial<Campaign>) => { setC((x) => ({ ...x, ...patch })); setDirty(true); };
 
   const touches = c.steps;
@@ -41,11 +43,12 @@ export function CampaignEditor({ initial, mailboxes, settings, sample, issues, c
       {canEdit && (
         <div className="glass flex flex-wrap items-center gap-2 p-3">
           <button className="btn-primary" disabled={pending || !dirty} onClick={() => run(() => saveCampaign(c.id, c), () => setDirty(false))}>{pending ? <Spinner /> : <Save size={14} />} Save changes</button>
-          {initial.status === "draft" && <ActionButton disabled={dirty} action={() => campaignAction(c.id, "approve")} confirm="Approve this campaign's copy and sequence?"><Check size={14} /> Approve</ActionButton>}
-          <ActionButton disabled={dirty} action={() => campaignAction(c.id, "sync")}><CloudUpload size={14} /> Sync to Instantly</ActionButton>
+          {initial.status === "draft" && <ActionButton disabled={dirty} action={() => campaignAction(c.id, "approve")} confirm="Approve this copy and send the campaign to Instantly? No email goes out until you start leads on the board."><Check size={14} /> Approve and sync</ActionButton>}
+          {initial.status !== "draft" && <ActionButton disabled={dirty} action={() => campaignAction(c.id, "sync")}><CloudUpload size={14} /> Sync again</ActionButton>}
           {initial.status === "active" && <ActionButton action={() => campaignAction(c.id, "pause")}><Pause size={14} /> Pause</ActionButton>}
           {initial.status === "paused" && <ActionButton action={() => campaignAction(c.id, "activate")}><Play size={14} /> Resume</ActionButton>}
           {dirty && <span className="text-xs font-semibold text-amber-700">Unsaved changes</span>}
+          <button className="btn btn-sm ml-auto text-red-600" disabled={pending} onClick={() => window.confirm("Delete this campaign here and in Instantly? Its leads are removed from Instantly and the board, but stay in All leads.") && run(() => deleteCampaign(c.id), () => router.push("/campaigns"))}><Trash2 size={13} /> Delete campaign</button>
         </div>
       )}
       {issues.length > 0 && (
@@ -124,5 +127,30 @@ export function CampaignEditor({ initial, mailboxes, settings, sample, issues, c
             </div>
       </fieldset>
     </div>
+  );
+}
+
+export function NewCampaign() {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [audience, setAudience] = useState("");
+  const [service, setService] = useState("");
+  const { run, pending } = useAction();
+  const router = useRouter();
+  const close = useCallback(() => setOpen(false), []);
+  return (
+    <>
+      <button className="btn-gold" onClick={() => setOpen(true)}><Plus size={14} /> New campaign</button>
+      {open && (
+        <Modal title="New email campaign" onClose={close}>
+          <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); run(() => createCampaign(name, audience, service), (r) => router.push(`/campaigns/${r.data}`)); }}>
+            <Field label="Campaign name"><input className="input" required value={name} onChange={(e) => setName(e.target.value)} /></Field>
+            <Field label="Who it targets"><input className="input" value={audience} onChange={(e) => setAudience(e.target.value)} placeholder="e.g. Mechanical consultants in Ontario" /></Field>
+            <Field label="Service offered" hint="Fills {{service}} in the emails."><input className="input" required value={service} onChange={(e) => setService(e.target.value)} placeholder="e.g. energy modelling" /></Field>
+            <button className="btn-primary" disabled={pending}>{pending && <Spinner />} Create campaign</button>
+          </form>
+        </Modal>
+      )}
+    </>
   );
 }

@@ -44,6 +44,13 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <ChannelSwitch channel={channel} path="/dashboard" />
       </PageHeader>
 
+      {!allEnrollments.length && (
+        <p className="glass mb-4 flex flex-wrap items-center gap-3 p-4 text-sm">
+          <span className="mr-auto"><b>New here?</b> The guide walks you from connecting an account to your first reply.</span>
+          <Link className="btn-gold btn-sm" href="/guide">Open the guide</Link>
+        </p>
+      )}
+
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         {stats.map(([label, value, note, href]) => (
           <Link key={label} href={href} className="glass p-4 transition hover:-translate-y-0.5">

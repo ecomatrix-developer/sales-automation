@@ -1,30 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Link2, Octagon, Play, RefreshCw, Trash2, UserPlus, Webhook } from "lucide-react";
+import { Octagon, Play, Trash2, UserPlus } from "lucide-react";
 import { ActionButton, Field, Spinner, useAction } from "./client";
-import { addSuppression, connectLinkedin, inviteMember, refreshAccounts, registerWebhooks, removeSuppression, setSending, toggleAccount, updateMember, updateSettings } from "@/lib/actions/workspace";
+import { addSuppression, inviteMember, removeSuppression, setSending, updateMember, updateSettings } from "@/lib/actions/workspace";
+import { ZONES, zoneLabel } from "@/lib/schedule";
 import type { Profile, Role, Settings, Suppression } from "@/lib/types";
-
-export function AccountActions() {
-  const { run, pending } = useAction();
-  return (
-    <>
-      <ActionButton action={refreshAccounts}><RefreshCw size={14} /> Sync accounts</ActionButton>
-      <ActionButton action={registerWebhooks} confirm="Register webhooks in Instantly and Unipile? Do this once after deploying."><Webhook size={14} /> Register webhooks</ActionButton>
-      <button className="btn-gold" disabled={pending} onClick={() => run(connectLinkedin, (r) => r.data && window.location.assign(r.data))}>{pending ? <Spinner /> : <Link2 size={14} />} Connect LinkedIn</button>
-    </>
-  );
-}
-
-export function AccountToggle({ id, enabled }: { id: string; enabled: boolean }) {
-  const { run, pending } = useAction();
-  return (
-    <label className="flex items-center gap-2 text-sm">
-      <input type="checkbox" checked={enabled} disabled={pending} onChange={(e) => run(() => toggleAccount(id, e.target.checked))} /> Use for sending
-    </label>
-  );
-}
 
 export function SuppressionForm() {
   const [kind, setKind] = useState<Suppression["kind"]>("email");
@@ -65,7 +46,7 @@ type Key = keyof Settings;
 const SECTIONS: { title: string; fields: [Key, string, "text" | "number" | "bool" | "area" | "select", (string | undefined)?, string[]?][] }[] = [
   { title: "Owner and alerts", fields: [["owner_name", "Owner name", "text"], ["owner_email", "Alert and approval email", "text"], ["alert_all_replies", "Email me for every reply, not only hot leads", "bool"], ["draft_for_inbound", "Draft replies for new inbound messages", "bool"], ["managers_can_approve", "Managers may approve and send replies", "bool"]] },
   { title: "Identity and compliance", fields: [["signature", "Email signature", "area"], ["postal_address", "Postal address (added to every cold email)", "area"], ["booking_link", "Booking link", "text", "Never used in email 1."]] },
-  { title: "Sending rules", fields: [["email_daily_limit", "Cold emails per day", "number", "Start at 20; raise after four clean weeks."], ["bounce_threshold", "Auto-pause above bounce rate (%)", "number"], ["max_per_company_week", "People per company per week", "number"], ["window_start", "Window opens", "text"], ["window_end", "Window closes", "text"], ["timezone", "Time zone", "select", undefined, ["America/Detroit", "America/Chicago", "America/Regina", "America/Boise", "America/Creston", "America/Anchorage", "America/Glace_Bay", "America/St_Johns"]]] },
+  { title: "Sending rules", fields: [["email_daily_limit", "Cold emails per day", "number", "Start at 20; raise after four clean weeks."], ["bounce_threshold", "Auto-pause above bounce rate (%)", "number"], ["max_per_company_week", "People per company per week", "number"], ["window_start", "Window opens", "text", "24-hour time, e.g. 09:00. Days are chosen on the Automation page."], ["window_end", "Window closes", "text"], ["timezone", "Time zone", "select", "Use the time zone of the people you are writing to.", ZONES]] },
   { title: "LinkedIn", fields: [["linkedin_mode", "Mode", "select", "Manual shows a task list and never acts on LinkedIn.", ["automated", "manual"]], ["linkedin_cap_min", "Invites per day, minimum", "number"], ["linkedin_cap_max", "Invites per day, maximum", "number", "A random number in this range is used each day."], ["linkedin_send_note", "Send the connection note with invites", "bool", "Free accounts allow about five noted invites a month."]] },
   { title: "AI", fields: [["ai_model", "Model", "select", undefined, ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]]] },
 ];
@@ -76,7 +57,7 @@ export function SettingsForm({ initial, canEdit }: { initial: Settings; canEdit:
   const set = (k: Key, v: unknown) => setS((x) => ({ ...x, [k]: v }));
   return (
     <form onSubmit={(e) => { e.preventDefault(); run(() => updateSettings(s)); }}>
-      <fieldset disabled={!canEdit} className="grid gap-4 xl:grid-cols-2">
+      <fieldset data-tour="settings" disabled={!canEdit} className="grid gap-4 xl:grid-cols-2">
         {SECTIONS.map((section) => (
           <section key={section.title} className="glass space-y-3 p-4">
             <h2 className="font-semibold">{section.title}</h2>
@@ -91,7 +72,7 @@ export function SettingsForm({ initial, canEdit }: { initial: Settings; canEdit:
                   {type === "area" ? (
                     <textarea className="input" rows={4} value={String(s[key])} onChange={(e) => set(key, e.target.value)} />
                   ) : type === "select" ? (
-                    <select className="input" value={String(s[key])} onChange={(e) => set(key, e.target.value)}>{options!.map((o) => <option key={o}>{o}</option>)}</select>
+                    <select className="input" value={String(s[key])} onChange={(e) => set(key, e.target.value)}>{options!.map((o) => <option key={o} value={o}>{key === "timezone" ? zoneLabel(o) : o}</option>)}</select>
                   ) : (
                     <input className="input" type={type} value={String(s[key])} onChange={(e) => set(key, type === "number" ? Number(e.target.value) : e.target.value)} />
                   )}

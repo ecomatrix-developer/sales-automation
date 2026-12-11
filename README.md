@@ -12,9 +12,9 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000. With no Supabase URL set, the app runs in **demo mode**: sample data held in memory, no sign-in, and no outside service is called. Data resets when the server restarts.
+Open http://localhost:3001. With no Supabase URL set, the app runs in **demo mode**: sample data held in memory, no sign-in, and no outside service is called. Data resets when the server restarts.
 
-To preview the owner's approval screen (what the alert email links to), open http://localhost:3000/approve/demo-approval.
+To preview the owner's approval screen (what the alert email links to), open http://localhost:3001/approve/demo-approval.
 
 ## Pages
 
@@ -35,7 +35,7 @@ To preview the owner's approval screen (what the alert email links to), open htt
 | `/suppression` | Do-not-contact list |
 | `/settings` | Kill switch, sending rules, signature, alerts, team |
 
-The LinkedIn board has its own columns: Request sent, Request accepted, Request declined, Message sent and Follow-up sent. Acceptances arrive by webhook (LinkedIn can take up to 8 hours). There is no "declined" event, so a daily job marks a request declined once it has left the pending list and the person is not a connection.
+The LinkedIn board has its own columns: Request sent, Request accepted, Request declined, Message sent and Follow-up sent. Acceptances arrive by webhook or by the 10-minute sync (LinkedIn can take up to 8 hours). There is no "declined" event, so a daily job marks a request declined once it has left the pending list and the person is not a connection.
 
 Lead, board, approval and account pages each have an **Email** and a **LinkedIn** view. Campaigns are email only.
 
@@ -65,6 +65,16 @@ Each search has an Apify spending limit. Apollo, Instantly and Claude usage is b
 
 ## Going live
 
+Run `npm run check` at any point. It tests every connection and says what is still missing (`npm run check -- --send` also emails you a test).
+
+### Running on your own computer first
+
+Do steps 1, 2 and 4 below, then `npm run dev` and sign in. The background jobs (replies, accepted requests, LinkedIn sending, lead searches) run inside the app while it is running, so nothing else needs to be started. **LinkedIn actions and email are real in this mode.** Links in approval emails only open on this computer.
+
+In the app, open **Guide** for step-by-step tours of email and LinkedIn, and use the **Help** button to ask the assistant. The assistant uses `ANTHROPIC_API_KEY`; it explains the tool and cannot send or change anything.
+
+Outreach starts only when a card is moved to **Automation started** on the Automation page. Sending days, hours and daily limits are set there too, under **Schedule and limits**, and sending stays off until **Turn sending on** is pressed.
+
 ### 1. Supabase
 
 1. Create a project (registered to Ecomatrix).
@@ -77,14 +87,15 @@ Copy `.env.example` to `.env.local` for local use, and add the same values in Ve
 
 | Variable | Where it comes from |
 | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | Supabase project API settings |
-| `NEXT_PUBLIC_APP_URL` | The deployed URL, no trailing slash. Used in emails and webhooks |
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | Supabase project API settings |
+| `APP_URL` | The deployed URL, no trailing slash. Used in emails and webhooks |
 | `INSTANTLY_API_KEY` | Instantly API v2 key. Check your plan includes API access |
-| `UNIPILE_DSN`, `UNIPILE_API_KEY` | Unipile dashboard |
+| `UNIPILE_API_KEY` | Unipile **v2**: a Service Key from dashboardv2.unipile.com. v1 tokens do not work |
 | `ANTHROPIC_API_KEY` | Anthropic Console |
 | `APIFY_TOKEN` | Apify Console, Settings, API & Integrations. Main lead source |
 | `APOLLO_API_KEY` | Apollo settings. Optional |
-| `RESEND_API_KEY`, `MAIL_FROM` | resend.com, with a verified sending domain. Without these there are no approval emails |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Your own mailbox with an app password (Google: `smtp.gmail.com`, `465`). Sends approval, alert and invite emails only, never outreach |
+| `MAIL_FROM` | Optional sender name; empty sends as `SMTP_USER` |
 | `WEBHOOK_SECRET`, `CRON_SECRET` | Any long random strings you make up |
 | `DEMO_MODE` | Leave empty. `true` turns a deployment into an open demo with sample data |
 
@@ -95,14 +106,17 @@ Import the repository, set **Root Directory** to `ecomatrix-outreach`, add the v
 ### 4. First admin
 
 ```bash
-node --env-file=.env.local scripts/create-admin.mjs anup@ecomatrix.io "Anup Rathi" "a-long-password"
+npm run create-admin -- anup@ecomatrix.io "Anup Rathi" "a-long-password"
 ```
 
 ### 5. Connect the channels
 
-1. Connect mailboxes inside Instantly.
-2. In the app, open **Accounts**: press **Sync accounts**, then **Connect LinkedIn**.
-3. Press **Register webhooks** once. Unipile uses them for replies and connection acceptances. Instantly webhooks need the Hypergrowth plan; on Growth the app reads replies, sends, bounces and unsubscribes every 10 minutes instead.
+Everything is done on the **Accounts** and **Email campaigns** pages; the Instantly and Unipile dashboards are not needed day to day.
+
+- **Mailboxes:** *Add mailbox* signs in with Google or Microsoft, or connects with a password (Gmail app password or any IMAP/SMTP). Start warmup, set the daily limit, pause or remove from the same card.
+- **LinkedIn:** *Connect LinkedIn* opens Unipile's secure sign-in page and returns to the app. Reconnect or disconnect from the card.
+- **Campaigns:** create, write, approve, sync, pause, delete and see results.
+- **After deploying:** press *Register webhooks* (shown only on a public https address). LinkedIn then updates at once. Instantly webhooks need the Hypergrowth plan; on Growth the app reads replies, sends, bounces and unsubscribes every 10 minutes instead.
 
 ### 6. Scheduled jobs
 

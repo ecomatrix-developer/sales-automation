@@ -1,10 +1,11 @@
 import "server-only";
-import { db } from "../db";
+import { db, UniqueViolation } from "../db";
 import { isDemo } from "../env";
 import { getSettings, log, now, render, suppressionReason } from "../core";
 import { mergeVars, serviceFor } from "../merge";
-import { unipile } from "../integrations/unipile";
-import type { Account, Campaign, Enrollment, Lead, Settings, Stage } from "../types";
+import { inWindow } from "../schedule";
+import { unipile, UnipileError } from "../integrations/unipile";
+import type { Account, Campaign, Enrollment, Lead, Message, Settings, Stage } from "../types";
 
 /** Same account + date always gives the same cap, and never repeats yesterday's. */
 export function dailyCap(accountId: string, date: string, min: number, max: number, previous: number | null) {
@@ -16,13 +17,6 @@ export function dailyCap(accountId: string, date: string, min: number, max: numb
   const pool: number[] = [];
   for (let n = min; n <= max; n++) if (n !== previous) pool.push(n);
   return pool.length ? pool[(h >>> 0) % pool.length] : min;
-}
-
-export function inWindow(s: Settings, at = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-US", { timeZone: s.timezone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at);
-  const get = (t: string) => parts.find((p) => p.type === t)!.value;
-  const time = `${get("hour")}:${get("minute")}`;
-  return !["Sat", "Sun"].includes(get("weekday")) && time >= s.window_start && time < s.window_end;
 }
 
 export interface NextAction {
@@ -40,6 +34,32 @@ export function nextAction(e: Enrollment, lead: Lead, campaigns: Campaign[], s: 
   return msg ? { type: "message", text: render(msg.body, vars), messageIndex: e.step - 1 } : { type: "done", text: "", messageIndex: -1 };
 }
 
+/**
+ * Saves a message that has already left. A sync or webhook may have stored it first, and that
+ * must never count as a failed send, because a failed send is retried.
+ */
+export async function recordSent(row: Partial<Message>) {
+  try {
+    await db().insert("messages", [row]);
+  } catch (e) {
+    if (!(e instanceof UniqueViolation)) throw e;
+    await db().update("messages", { external_id: row.external_id }, { author: row.author });
+  }
+}
+
+/** A message sent from LinkedIn itself: keep the thread complete and retire any pending draft. */
+export async function recordOwnMessage(leadId: string, m: { id: string; chatId: string; accountRef: string | null; text: string }) {
+  if (await db().get("messages", { external_id: m.id })) return;
+  const sent = await db().list("messages", { lead_id: leadId, channel: "linkedin", direction: "outbound" });
+  if (sent.some((x) => x.body.trim() === m.text.trim())) return; // already recorded by the app
+  try {
+    await db().insert("messages", [{ lead_id: leadId, channel: "linkedin", direction: "outbound", subject: "", body: m.text, external_id: m.id, thread_ref: m.chatId, account_ref: m.accountRef, author: "human", created_at: now() }]);
+    await db().update("drafts", { lead_id: leadId, channel: "linkedin", status: "pending" }, { status: "superseded" });
+  } catch (e) {
+    if (!(e instanceof UniqueViolation)) throw e;
+  }
+}
+
 /** Records a completed invite or message and schedules what follows. */
 export async function advance(e: Enrollment, lead: Lead, action: NextAction, extra: { chatId?: string; messageId?: string; accountRef?: string } = {}) {
   if (action.type === "invite") {
@@ -49,10 +69,10 @@ export async function advance(e: Enrollment, lead: Lead, action: NextAction, ext
   const { messages } = (await getSettings()).linkedin_sequence;
   const next = messages[action.messageIndex + 1];
   const gap = next ? Math.max(1, next.day - messages[action.messageIndex].day) : 0;
-  await db().insert("messages", [{
+  await recordSent({
     lead_id: lead.id, channel: "linkedin", direction: "outbound", subject: "", body: action.text, external_id: extra.messageId ?? null,
     thread_ref: extra.chatId ?? e.chat_id, account_ref: extra.accountRef ?? null, author: "sequence", created_at: now(),
-  }]);
+  });
   await db().update("enrollments", { id: e.id, state: "active" }, {
     step: e.step + 1, stage: action.messageIndex === 0 ? "message_sent" : "followup_sent", chat_id: extra.chatId ?? e.chat_id,
     next_action_at: next ? new Date(Date.now() + gap * 86400_000).toISOString() : null,
@@ -112,18 +132,26 @@ export async function runLinkedin() {
     }
 
     try {
-      let providerId = lead.provider_id;
       let extra: { chatId?: string; messageId?: string; accountRef?: string } = { accountRef: account.external_id };
       if (!isDemo) {
-        if (!providerId) {
-          const profile = await unipile.getProfile(lead.public_identifier!, account.external_id);
-          providerId = profile.provider_id;
+        let providerId = lead.provider_id;
+        // An invite needs a fresh look, because LinkedIn accepts invites to existing connections.
+        const profile = !providerId || action.type === "invite"
+          ? await unipile.getProfile(account.external_id, providerId ?? lead.public_identifier!)
+          : null;
+        if (profile && profile.id !== providerId) {
+          providerId = profile.id;
           await db().update("leads", { id: lead.id }, { provider_id: providerId });
         }
-        if (action.type === "invite") await unipile.invite(account.external_id, providerId, action.text || undefined);
-        else if (e.chat_id) extra = { ...extra, messageId: (await unipile.sendInChat(e.chat_id, action.text)).message_id };
+        if (action.type === "invite") {
+          if (profile?.specifics?.network_distance === "FIRST_DEGREE") {
+            await markAccepted({ ...e, account_id: account.id });
+            continue;
+          }
+          await invite(account.external_id, providerId!, action.text);
+        } else if (e.chat_id) extra = { ...extra, messageId: (await unipile.sendInChat(account.external_id, e.chat_id, action.text)).message_id };
         else {
-          const chat = await unipile.startChat(account.external_id, providerId, action.text);
+          const chat = await unipile.startChat(account.external_id, providerId!, action.text);
           extra = { ...extra, chatId: chat.chat_id, messageId: chat.message_id };
         }
       }
@@ -132,18 +160,41 @@ export async function runLinkedin() {
       await log("system", `linkedin.${action.type}`, "lead", lead.id, account.name);
       sent++;
     } catch (err) {
-      const retries = e.retries + 1;
+      await log("system", "linkedin.failed", "lead", lead.id, (err as Error).message);
+      const type = err instanceof UnipileError ? err.type : "";
+      if (["provider/usage_limit_reached", "provider/too_many_requests", "api/too_many_requests"].includes(type)) {
+        // LinkedIn's limit, not this person's fault: rest the account for a day.
+        const tomorrow = new Date(Date.now() + 24 * 3600_000).toISOString();
+        await db().update("enrollments", { id: e.id }, { next_action_at: tomorrow, last_error: (err as Error).message.slice(0, 300) });
+        await db().update("accounts", { id: account.id }, { next_send_after: tomorrow });
+        continue;
+      }
+      if (action.type === "invite" && type === "provider/conflict") {
+        await advance({ ...e, account_id: account.id }, lead, action); // already invited
+        continue;
+      }
+      // "Unprocessable" means LinkedIn will not take this person for now, so retrying is pointless.
+      const retries = type === "provider/unprocessable_entity" ? 3 : e.retries + 1;
       await db().update("enrollments", { id: e.id }, {
         retries, last_error: (err as Error).message.slice(0, 300),
         state: retries >= 3 ? "stopped" : "active",
         next_action_at: retries >= 3 ? null : new Date(Date.now() + 6 * 3600_000).toISOString(),
       });
-      await log("system", "linkedin.failed", "lead", lead.id, (err as Error).message);
     }
     const pause = (3 + Math.random() * 5) * 60_000;
     await db().update("accounts", { id: account.id }, { next_send_after: new Date(Date.now() + pause).toISOString() });
   }
   return { sent };
+}
+
+/** Free accounts get very few invites with a note; when those run out, invite without one. */
+async function invite(accountId: string, userId: string, note: string) {
+  try {
+    await unipile.invite(accountId, userId, note || undefined);
+  } catch (e) {
+    if (!(note && e instanceof UnipileError && /custom message/i.test(e.detail))) throw e;
+    await unipile.invite(accountId, userId);
+  }
 }
 
 /** First message goes out a few hours later, not the instant they accept. */
@@ -198,15 +249,15 @@ export async function checkInvitations() {
         .filter((e) => e.last_activity_at < dayAgo);
       if (!waiting.length) continue;
       const pending = new Set<string>();
-      let cursor: string | null = null;
+      let cursor: string | undefined;
       let pages = 0;
       do {
-        const page: Awaited<ReturnType<typeof unipile.sentInvitations>> = await unipile.sentInvitations(account.external_id, cursor);
-        for (const i of page.items) {
-          if (i.invited_user_id) pending.add(i.invited_user_id);
-          if (i.invited_user_public_id) pending.add(i.invited_user_public_id.toLowerCase());
+        const page = await unipile.sentInvitations(account.external_id, cursor);
+        for (const i of page.data ?? []) {
+          if (i.user?.id) pending.add(i.user.id);
+          if (i.user?.public_identifier) pending.add(i.user.public_identifier.toLowerCase());
         }
-        cursor = page.cursor;
+        cursor = page.next_cursor;
       } while (cursor && ++pages < 20);
       if (cursor) continue; // incomplete list: do not guess
 
@@ -217,9 +268,11 @@ export async function checkInvitations() {
         const id = lead?.provider_id ?? lead?.public_identifier;
         if (!lead || !id || pending.has(lead.provider_id ?? "") || pending.has(lead.public_identifier ?? "")) continue;
         lookups++;
-        const profile = await unipile.getProfile(id, account.external_id);
-        if (profile.is_relationship || profile.network_distance === "FIRST_DEGREE") await markAccepted(e);
-        else if (profile.is_relationship === false && profile.invitation?.status !== "PENDING") await markDeclined(e);
+        const { specifics } = await unipile.getProfile(account.external_id, id);
+        const distance = specifics?.network_distance;
+        if (distance === "FIRST_DEGREE") await markAccepted(e);
+        // An unknown distance proves nothing, so only a clear "not connected" counts.
+        else if (distance && specifics?.relation_request_status !== "PENDING") await markDeclined(e);
         checked++;
       }
     } catch (err) {

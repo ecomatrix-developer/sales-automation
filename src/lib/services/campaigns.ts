@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "../db";
 import { isDemo } from "../env";
 import { getSettings, log, now, saveSettings } from "../core";
+import { emailHtml } from "../merge";
 import { instantly, type CampaignPayload } from "../integrations/instantly";
 import type { Campaign, Settings } from "../types";
 
@@ -12,15 +13,19 @@ function toInstantly(text: string, s: Settings, campaign: Campaign) {
     .replace(/\{\{sender_signature\}\}/g, signature)
     .replace(/\{\{first_name\}\}/g, "{{firstName}}")
     .replace(/\{\{company\}\}/g, "{{companyName}}")
-    .replace(/\{\{service\}\}/g, campaign.service);
+    .replace(/\{\{service\}\}/g, campaign.service)
+    // Instantly knows nothing about these two, so they are filled in before the copy leaves.
+    .replace(/\{\{campaign_one_liner\}\}/g, campaign.one_liner || campaign.service)
+    .replace(/\{\{proof_line\}\}/g, campaign.proof_line || "we can share examples of similar work.")
+    .replace(/\{\{last_name\}\}/g, "{{lastName}}");
 }
-const html = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br/>");
 
 export function campaignChecks(c: Campaign, s: Settings): string[] {
   const issues: string[] = [];
   if (!c.steps.length) issues.push("Add at least one email step.");
   if (!c.subjects.filter(Boolean).length) issues.push("Add a subject line for email 1.");
   if (!c.sender_emails.length) issues.push("Choose at least one sending mailbox.");
+  if (!s.send_days.length) issues.push("Tick at least one sending day on the Automation page.");
   if (!s.postal_address) issues.push("Add the postal address in Settings (required in every cold email).");
   if (c.steps[0] && /\{\{booking_link\}\}|https?:\/\//.test(c.steps[0].body)) issues.push("Email 1 must not contain links.");
   if (!s.booking_link && c.steps.some((x) => x.body.includes("{{booking_link}}"))) issues.push("Add the booking link in Settings.");
@@ -28,17 +33,11 @@ export function campaignChecks(c: Campaign, s: Settings): string[] {
   return issues;
 }
 
-export async function syncCampaign(id: string, actor: string) {
-  const c = await db().get("campaigns", { id });
-  if (!c) throw new Error("Campaign not found.");
-  const s = await getSettings();
-  const issues = campaignChecks(c, s);
-  if (issues.length) throw new Error(issues.join(" "));
-
-  const payload: CampaignPayload = {
+export function campaignPayload(c: Campaign, s: Settings): CampaignPayload {
+  return {
     name: c.tracking_name || `${c.code} ${c.name}`,
     campaign_schedule: {
-      schedules: [{ name: "Business hours", timing: { from: s.window_start, to: s.window_end }, days: { "1": true, "2": true, "3": true, "4": true, "5": true }, timezone: s.timezone }],
+      schedules: [{ name: "Business hours", timing: { from: s.window_start, to: s.window_end }, days: Object.fromEntries(s.send_days.map((d) => [String(d), true])), timezone: s.timezone }],
     },
     sequences: [{
       steps: c.steps.map((step, i) => ({
@@ -48,7 +47,7 @@ export async function syncCampaign(id: string, actor: string) {
         // An empty subject on follow-ups keeps them in the same thread.
         variants: (i === 0 ? c.subjects.filter(Boolean) : [""]).map((subject) => ({
           subject: toInstantly(subject, s, c),
-          body: html(toInstantly(step.body, s, c)),
+          body: emailHtml(toInstantly(step.body, s, c)),
         })),
       })),
     }],
@@ -61,6 +60,16 @@ export async function syncCampaign(id: string, actor: string) {
     link_tracking: false,
     insert_unsubscribe_header: true,
   };
+}
+
+export async function syncCampaign(id: string, actor: string) {
+  const c = await db().get("campaigns", { id });
+  if (!c) throw new Error("Campaign not found.");
+  const s = await getSettings();
+  const issues = campaignChecks(c, s);
+  if (issues.length) throw new Error(issues.join(" "));
+
+  const payload = campaignPayload(c, s);
 
   let instantlyId = c.instantly_campaign_id;
   if (isDemo) instantlyId ??= `demo-instantly-${c.code}`;
@@ -81,6 +90,26 @@ export async function setCampaignStatus(id: string, status: Campaign["status"], 
   }
   await db().update("campaigns", { id }, { status });
   await log(actor, `campaign.${status}`, "campaign", id, c.name);
+}
+
+/** Approval covers copy that can really be sent, so it checks and uploads in one step. */
+export async function approveCampaign(id: string, actor: string) {
+  await syncCampaign(id, actor);
+  await setCampaignStatus(id, "approved", actor);
+}
+
+/** After a change to the schedule, signature or limit, Instantly needs the new version. */
+export async function resyncCampaigns(actor: string) {
+  const failed: string[] = [];
+  for (const c of await db().list("campaigns")) {
+    if (!c.instantly_campaign_id) continue;
+    try {
+      await syncCampaign(c.id, actor);
+    } catch (e) {
+      failed.push(`${c.code}: ${(e as Error).message}`);
+    }
+  }
+  return failed;
 }
 
 /** Kill switch: stops LinkedIn and replies immediately and pauses every Instantly campaign. */

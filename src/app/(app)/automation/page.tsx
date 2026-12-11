@@ -1,12 +1,13 @@
-import Link from "next/link";
 import { Kanban, type KanbanCard } from "@/components/kanban";
+import { SendingControls } from "@/components/sending-controls";
 import { TaskList, type Task } from "@/components/tasks";
 import { ChannelSwitch, PageHeader, parseChannel } from "@/components/ui";
 import { can, requireUser } from "@/lib/auth";
-import { getSettings } from "@/lib/core";
 import { db } from "@/lib/db";
 import { visibleLeads } from "@/lib/queries";
 import { nextAction } from "@/lib/services/linkedin";
+import { boardStatus } from "@/lib/services/readiness";
+import type { Enrollment } from "@/lib/types";
 
 export const metadata = { title: "Automation" };
 export const maxDuration = 60;
@@ -16,10 +17,26 @@ const ago = (iso: string) => {
   return h < 1 ? "now" : h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 };
 
+const when = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
+function nextStep(e: Enrollment, emails = Infinity) {
+  if (e.stage === "ready") return "Waiting for you to start";
+  if (e.state === "completed") return "Sequence finished";
+  if (e.state !== "active") return "Stopped";
+  const later = e.next_action_at && e.next_action_at > new Date().toISOString() ? when(e.next_action_at) : null;
+  if (e.channel === "email")
+    return e.stage === "started" ? "In Instantly, first email on schedule" : e.step >= emails ? "All emails sent, waiting for a reply" : `${e.step} of ${emails} sent, next on schedule`;
+  if (e.stage === "started") return later ? `Invitation retries ${later}` : "Invitation queued";
+  if (e.stage === "request_sent") return "Waiting for them to accept";
+  if (e.stage === "accepted") return later ? `First message ${later}` : "First message queued";
+  return later ? `Follow-up ${later}` : "Follow-up queued";
+}
+
 export default async function Page({ searchParams }: { searchParams: Promise<{ channel?: string }> }) {
   const user = await requireUser();
   const channel = parseChannel((await searchParams).channel);
-  const settings = await getSettings();
+  const status = await boardStatus(channel);
+  const settings = status.settings;
   const leads = new Map((await visibleLeads(user)).map((l) => [l.id, l]));
   const [enrollments, campaigns, drafts, messages] = await Promise.all([
     db().list("enrollments", {}, { orderBy: "last_activity_at", desc: true }),
@@ -37,7 +54,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ c
       id: e.id, leadId: l.id, name: `${l.first_name} ${l.last_name}`.trim(), title: l.title, company: l.company,
       campaign: e.campaign_id ? byId.get(e.campaign_id)?.code ?? "?" : l.best_campaign ?? "", campaignId: e.campaign_id, stage: e.stage,
       note: reply?.body.slice(0, 120) ?? "",
-      last: ago(e.last_activity_at), score: l.score, hasDraft: drafts.some((d) => d.lead_id === l.id), error: e.last_error,
+      next: nextStep(e, byId.get(e.campaign_id ?? "")?.steps.length), last: ago(e.last_activity_at), score: l.score, hasDraft: drafts.some((d) => d.lead_id === l.id), error: e.last_error,
     };
   });
 
@@ -60,11 +77,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ c
       <PageHeader title="Automation" description={channel === "email" ? "Email sequences run inside Instantly. A reply stops the sequence." : `LinkedIn is in ${settings.linkedin_mode} mode. A reply on either channel stops both.`}>
         <ChannelSwitch channel={channel} path="/automation" counts={{ email: enrollments.filter((e) => e.channel === "email" && leads.has(e.lead_id)).length, linkedin: enrollments.filter((e) => e.channel === "linkedin" && leads.has(e.lead_id)).length }} />
       </PageHeader>
-      {channel === "linkedin" && !settings.linkedin_sequence_approved && (
-        <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-900">
-          LinkedIn messages are not approved yet, so nothing can be sent. <Link className="font-semibold underline" href="/linkedin-sequence">Review and approve them</Link>.
-        </p>
-      )}
+      <SendingControls
+        channel={channel}
+        settings={settings}
+        windowOpen={status.windowOpen}
+        nextOpening={status.nextOpening}
+        blockers={status.blockers}
+        canManage={can(user.role, "settings.manage")}
+        canRun={can(user.role, "automation.run")}
+      />
       {channel === "linkedin" && settings.linkedin_mode === "manual" && <TaskList tasks={tasks} />}
       <Kanban key={channel} cards={cards} channel={channel} campaigns={campaigns.map(({ id, code, name }) => ({ id, code, name }))} canStart={can(user.role, "automation.run")} />
     </>

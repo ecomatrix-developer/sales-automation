@@ -1,19 +1,22 @@
 import Link from "next/link";
-import { Badge, PageHeader, type Tone } from "@/components/ui";
-import { requireUser } from "@/lib/auth";
+import { NewCampaign } from "@/components/campaign-editor";
+import { Badge, Empty, PageHeader, type Tone } from "@/components/ui";
+import { can, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 
 export const metadata = { title: "Campaigns" };
 const TONE: Record<string, Tone> = { draft: "plain", approved: "brand", active: "good", paused: "warn" };
 
 export default async function Page() {
-  await requireUser();
+  const user = await requireUser();
   const [campaigns, enrollments] = await Promise.all([db().list("campaigns", {}, { orderBy: "code" }), db().list("enrollments", { channel: "email" })]);
   return (
     <>
-      <PageHeader title="Email campaigns" description="One campaign per service, each with its own audience, templates and sequence.">
+      <PageHeader title="Email campaigns" description="Each campaign has its own audience, emails and sequence. Everything is managed here and sent through Instantly.">
         <Link className="btn-ghost" href="/linkedin-sequence">LinkedIn messages</Link>
+        {can(user.role, "campaigns.manage") && <NewCampaign />}
       </PageHeader>
+      {!campaigns.length && <div className="glass"><Empty title="No campaigns yet">Press New campaign, write your emails, then Approve and sync to create it in Instantly.</Empty></div>}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {campaigns.map((c) => {
           const mine = enrollments.filter((e) => e.campaign_id === c.id);

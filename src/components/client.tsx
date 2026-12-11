@@ -1,11 +1,12 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState, useTransition } from "react";
+import { createPortal } from "react-dom";
 import { CircleAlert, CircleCheck, LoaderCircle, X } from "lucide-react";
 import type { Result } from "@/lib/actions/result";
 
 type Toast = { id: number; ok: boolean; message: string };
-const ToastContext = createContext<(ok: boolean, message: string) => void>(() => {});
+export const ToastContext = createContext<(ok: boolean, message: string) => void>(() => {});
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -17,7 +18,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={push}>
       {children}
-      <div className="fixed right-4 bottom-4 z-[80] flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2" role="status" aria-live="polite">
+      <div className="pointer-events-none fixed right-4 bottom-20 z-[80] flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2" role="status" aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id} className="glass-strong flex items-start gap-2.5 p-3 text-sm">
             {t.ok ? <CircleCheck size={18} className="shrink-0 text-emerald-600" /> : <CircleAlert size={18} className="shrink-0 text-red-600" />}
@@ -69,6 +70,8 @@ export function ActionButton({ action, children, className = "btn-ghost", confir
 export const Spinner = () => <LoaderCircle size={14} className="animate-spin" />;
 
 export function Modal({ title, onClose, children, wide, side }: { title: React.ReactNode; onClose: () => void; children: React.ReactNode; wide?: boolean; side?: boolean }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
@@ -78,8 +81,10 @@ export function Modal({ title, onClose, children, wide, side }: { title: React.R
       document.body.style.overflow = "";
     };
   }, [onClose]);
-  return (
-    <div className={`fixed inset-0 z-50 flex bg-brand-900/35 backdrop-blur-sm ${side ? "justify-end" : "items-center justify-center p-4"}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+  if (!mounted) return null;
+  // Drawn on the page body: inside a frosted panel, "fixed" would be trapped in that panel.
+  return createPortal(
+    <div className={`fixed inset-0 z-[65] flex bg-brand-900/35 backdrop-blur-sm ${side ? "justify-end" : "items-center justify-center p-4"}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div role="dialog" aria-modal="true" className={`glass-strong flex flex-col overflow-hidden ${side ? "h-full w-full max-w-3xl !rounded-r-none" : `max-h-[92vh] w-full ${wide ? "max-w-3xl" : "max-w-lg"}`}`}>
         <div className="flex items-start justify-between gap-3 border-b border-brand-100 px-5 py-4">
           <div className="min-w-0 font-display text-lg font-semibold text-brand-800">{title}</div>
@@ -89,7 +94,8 @@ export function Modal({ title, onClose, children, wide, side }: { title: React.R
         </div>
         <div className="overflow-y-auto p-5">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

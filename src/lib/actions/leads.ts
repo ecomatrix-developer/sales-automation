@@ -6,7 +6,9 @@ import { db } from "../db";
 import { getSettings, log, normDomain, now } from "../core";
 import { visibleLeads } from "../queries";
 import { upsertLeads, type LeadInput } from "../services/leads";
-import { enroll, markDoNotContact, moveStage, startAutomation, type Outcome } from "../services/automation";
+import { enroll, markDoNotContact, moveStage, removeFromInstantly, startAutomation, type Outcome } from "../services/automation";
+import { syncSentEmails } from "../services/events";
+import { sequencesFor } from "../services/sequences";
 import { advance, nextAction, markAccepted, markDeclined } from "../services/linkedin";
 import { researchCompany } from "../integrations/ai";
 import { isDemo, env } from "../env";
@@ -61,6 +63,7 @@ export async function updateLead(id: string, patch: Partial<Record<(typeof EDITA
 export async function deleteLeads(ids: string[]) {
   return run(async () => {
     const user = await requirePermission("leads.delete");
+    await removeFromInstantly(await db().list("enrollments", { lead_id: ids }));
     for (const t of ["drafts", "messages", "enrollments"] as const) await db().remove(t, { lead_id: ids });
     await db().remove("leads", { id: ids });
     await log(user.name, "leads.deleted", "leads", null, `${ids.length}`);
@@ -116,6 +119,13 @@ export async function startCards(enrollmentIds: string[]) {
   });
 }
 
+export async function previewStart(enrollmentIds: string[]) {
+  return run<Outcome>(async () => {
+    await requirePermission("automation.run");
+    return { message: "", data: await startAutomation(enrollmentIds, "preview", true) };
+  });
+}
+
 export async function moveCard(enrollmentId: string, stage: Stage) {
   return run(async () => {
     const user = await requirePermission("leads.edit");
@@ -127,13 +137,17 @@ export async function moveCard(enrollmentId: string, stage: Stage) {
   });
 }
 
-export async function removeFromBoard(enrollmentId: string) {
+/** Takes cards off the board and out of Instantly. The people stay in All leads. */
+export async function removeFromBoard(enrollmentIds: string[]) {
   return run(async () => {
-    await requirePermission("automation.run");
-    const e = await db().get("enrollments", { id: enrollmentId });
-    if (!e || e.stage !== "ready") throw new Error("Only Ready cards can be removed.");
-    await db().remove("enrollments", { id: enrollmentId });
-    return "Removed from the board.";
+    const user = await requirePermission("automation.run");
+    const cards = await db().list("enrollments", { id: enrollmentIds });
+    if (!cards.length) throw new Error("Those cards are no longer on the board.");
+    await assertVisible(user, cards.map((e) => e.lead_id));
+    await removeFromInstantly(cards);
+    await db().remove("enrollments", { id: cards.map((e) => e.id) });
+    await log(user.name, "automation.removed", "leads", null, `${cards.length}`);
+    return `${cards.length} removed from the board${cards.some((e) => e.channel === "email" && e.external_id) ? " and from Instantly" : ""}.`;
   });
 }
 
@@ -153,9 +167,15 @@ export async function getLeadDetail(leadId: string) {
   const lead = (await visibleLeads(user)).find((l) => l.id === leadId);
   if (!lead) return null;
   const masked = user.role === "developer";
+  const enrollments = await db().list("enrollments", { lead_id: leadId });
+  // Instantly does the sending, so ask it what has gone to this person.
+  if (!isDemo && !masked && lead.email && enrollments.some((e) => e.channel === "email" && e.external_id))
+    await syncSentEmails(lead.email).catch((e: Error) => console.error("sent mail:", e.message));
   return {
     lead,
-    enrollments: await db().list("enrollments", { lead_id: leadId }),
+    enrollments,
+    sequences: masked ? [] : await sequencesFor(lead, enrollments),
+    canDelete: can(user.role, "leads.delete"),
     messages: masked ? [] : await db().list("messages", { lead_id: leadId }, { orderBy: "created_at" }),
     drafts: masked ? [] : (await db().list("drafts", { lead_id: leadId, status: ["pending", "failed"] })).map((d) => ({ ...d, token_hash: null })),
     campaigns: (await db().list("campaigns", {}, { orderBy: "code" })).map((c) => ({ id: c.id, code: c.code, name: c.name })),

@@ -1,6 +1,6 @@
 import "server-only";
 import { db, UniqueViolation } from "./db";
-import { CAMPAIGN_SEEDS, DEFAULT_PROMPT, DEFAULT_SETTINGS } from "./seed-data";
+import { DEFAULT_PROMPT, DEFAULT_SETTINGS } from "./seed-data";
 import type { Lead, Settings } from "./types";
 
 export const now = () => new Date().toISOString();
@@ -22,13 +22,12 @@ export async function log(actor: string, action: string, entity = "", entity_id:
 }
 
 let seeded = false;
-/** Creates the six service campaigns and the first master prompt on an empty database. */
+/** Creates the first master prompt on an empty database. Campaigns are made by the team. */
 export async function ensureSeed() {
   if (seeded) return;
-  const existing = await db().list("campaigns", {}, { limit: 1 });
+  const existing = await db().list("prompt_versions", {}, { limit: 1 });
   if (!existing.length) {
     try {
-      await db().insert("campaigns", CAMPAIGN_SEEDS.map((c) => ({ ...c, sender_emails: [], daily_limit: 20, status: "draft" as const })));
       await db().insert("prompt_versions", [{ version: 1, content: DEFAULT_PROMPT, note: "Initial prompt", active: true, created_by: "system" }]);
     } catch (e) {
       if (!(e instanceof UniqueViolation)) throw e;

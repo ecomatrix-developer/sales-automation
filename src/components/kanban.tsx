@@ -1,11 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useCallback, useState } from "react";
 import { Play, X } from "lucide-react";
-import { Spinner, useAction } from "./client";
+import { Modal, Spinner, useAction } from "./client";
 import { LeadDrawer } from "./lead-drawer";
 import { Badge, scoreTone } from "./ui";
-import { moveCard, removeFromBoard, startCards } from "@/lib/actions/leads";
+import { moveCard, previewStart, removeFromBoard, startCards } from "@/lib/actions/leads";
+import { setSending } from "@/lib/actions/workspace";
+import type { Outcome } from "@/lib/services/automation";
 import { stagesFor, type Channel, type Stage } from "@/lib/types";
 
 export interface KanbanCard {
@@ -22,6 +25,16 @@ export interface KanbanCard {
   score: number | null;
   hasDraft: boolean;
   error: string | null;
+  /** What happens to this person next, in plain words. */
+  next: string;
+}
+
+/** Where to go to clear a reason a card cannot start. */
+function fixFor(reason: string): [string, string] | null {
+  if (/postal address/.test(reason)) return ["/settings", "Open Settings"];
+  if (/LinkedIn messages/.test(reason)) return ["/linkedin-sequence", "Approve them"];
+  if (/campaign .* (not approved|paused|not synced)|no campaign/.test(reason)) return ["/campaigns", "Open campaigns"];
+  return null;
 }
 
 export function Kanban({ cards, channel, campaigns, canStart }: { cards: KanbanCard[]; channel: Channel; campaigns: { id: string; code: string; name: string }[]; canStart: boolean }) {
@@ -30,14 +43,29 @@ export function Kanban({ cards, channel, campaigns, canStart }: { cards: KanbanC
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null);
   const [over, setOver] = useState<Stage | null>(null);
+  const [starting, setStarting] = useState<{ ids: string[]; check: Outcome | null } | null>(null);
   const { run, pending } = useAction();
 
   const shown = cards.filter((c) => (!campaign || c.campaignId === campaign) && (!query || `${c.name} ${c.company}`.toLowerCase().includes(query.toLowerCase())));
   const ready = shown.filter((c) => c.stage === "ready");
   const selected = ready.filter((c) => picked.has(c.id)).map((c) => c.id);
+  const ticked = shown.filter((c) => picked.has(c.id)).map((c) => c.id);
+  const remove = (ids: string[]) => {
+    if (window.confirm(`Remove ${ids.length} card(s) from the board${channel === "email" ? " and from Instantly" : ""}? Nothing more is sent to them. They stay in All leads.`))
+      run(() => removeFromBoard(ids), () => setPicked(new Set()));
+  };
 
-  const start = (ids: string[]) =>
-    window.confirm(`Start ${channel === "email" ? "email" : "LinkedIn"} outreach for ${ids.length} lead(s)?`) && run(() => startCards(ids), () => setPicked(new Set()));
+  const closeStart = useCallback(() => setStarting(null), []);
+  /** Opens the check screen: nothing is sent until the person confirms there. */
+  const start = (ids: string[]) => {
+    setStarting({ ids, check: null });
+    run(async () => {
+      const r = await previewStart(ids);
+      if (r.ok && r.data) setStarting({ ids, check: r.data });
+      else setStarting(null);
+      return { ...r, message: r.ok ? "Checked. Nothing is sent yet." : r.message };
+    });
+  };
 
   function drop(stage: Stage, id: string) {
     setOver(null);
@@ -58,16 +86,24 @@ export function Kanban({ cards, channel, campaigns, canStart }: { cards: KanbanC
             {campaigns.map((c) => <option key={c.id} value={c.id}>{c.code}. {c.name}</option>)}
           </select>
         )}
-        <span className="mr-auto text-xs text-muted">Drag cards between columns. Click a card for the full record.</span>
+        <span className="mr-auto text-xs text-muted">Nothing is contacted until you drag a card to <b>Automation started</b>. Click a card for the full record.</span>
         {pending && <Spinner />}
+        {canStart && shown.length > 0 && (
+          <button className="btn btn-sm text-brand-600 underline" onClick={() => setPicked(ticked.length === shown.length ? new Set() : new Set(shown.map((c) => c.id)))}>
+            {ticked.length === shown.length ? "Clear selection" : `Select all ${shown.length}`}
+          </button>
+        )}
+        {canStart && ticked.length > 0 && (
+          <button className="btn-danger" disabled={pending} onClick={() => remove(ticked)}><X size={14} /> Remove ({ticked.length})</button>
+        )}
         {canStart && ready.length > 0 && (
-          <button className="btn-gold" disabled={pending} onClick={() => start(selected.length ? selected : ready.map((c) => c.id))}>
+          <button data-tour="start-button" className="btn-gold" disabled={pending} onClick={() => start(selected.length ? selected : ready.map((c) => c.id))}>
             <Play size={14} /> Start automation ({selected.length || ready.length})
           </button>
         )}
       </div>
 
-      <div className="flex gap-3 overflow-x-auto pb-3">
+      <div data-tour="board" className="flex gap-3 overflow-x-auto pb-3">
         {stagesFor(channel).map((stage) => {
           const column = shown.filter((c) => c.stage === stage.id);
           return (
@@ -92,7 +128,7 @@ export function Kanban({ cards, channel, campaigns, canStart }: { cards: KanbanC
                     className="group rounded-xl border border-white bg-white/85 p-3 shadow-sm transition hover:shadow-md"
                   >
                     <div className="flex items-start gap-2">
-                      {card.stage === "ready" && canStart && (
+                      {canStart && (
                         <input type="checkbox" className="mt-0.5" aria-label={`Select ${card.name}`} checked={picked.has(card.id)} onChange={() => setPicked((s) => { const n = new Set(s); if (!n.delete(card.id)) n.add(card.id); return n; })} />
                       )}
                       <button className="min-w-0 flex-1 text-left" onClick={() => setOpen(card.leadId)}>
@@ -100,10 +136,11 @@ export function Kanban({ cards, channel, campaigns, canStart }: { cards: KanbanC
                         <span className="block truncate text-xs text-muted">{card.title}</span>
                         <span className="block truncate text-xs font-medium">{card.company}</span>
                       </button>
-                      {card.stage === "ready" && canStart && (
-                        <button className="text-muted opacity-0 group-hover:opacity-100 focus:opacity-100" aria-label="Remove from board" onClick={() => run(() => removeFromBoard(card.id))}><X size={13} /></button>
+                      {canStart && (
+                        <button className="text-muted hover:text-red-600" aria-label="Remove from board" title="Remove from board" disabled={pending} onClick={() => remove([card.id])}><X size={13} /></button>
                       )}
                     </div>
+                    {card.next && <p className="mt-2 text-xs text-muted">{card.next}</p>}
                     {card.note && <p className="mt-2 line-clamp-2 rounded-lg bg-brand-50 px-2 py-1 text-xs text-brand-700">{card.note}</p>}
                     {card.error && <p className="mt-1 line-clamp-2 text-xs text-red-600">{card.error}</p>}
                     <div className="mt-2 flex flex-wrap items-center gap-1">
@@ -128,6 +165,42 @@ export function Kanban({ cards, channel, campaigns, canStart }: { cards: KanbanC
           );
         })}
       </div>
+      {starting && (
+        <Modal title={`Start ${channel === "email" ? "email" : "LinkedIn"} outreach`} onClose={closeStart}>
+          {!starting.check ? (
+            <p className="flex items-center gap-2 text-sm text-muted"><Spinner /> Checking these cards.</p>
+          ) : (
+            <>
+              <p className="text-sm">
+                <b>{starting.check.done}</b> of {starting.ids.length} can start.{" "}
+                {channel === "email"
+                  ? "They are added to the campaign in Instantly, which sends on your schedule."
+                  : "A connection request goes first. Messages follow only after the person accepts."}
+              </p>
+              {starting.check.paused && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-sm text-amber-900">
+                  <span className="mr-auto"><b>Sending is switched off.</b> Turn it on to start.</span>
+                  <button className="btn-success btn-sm" disabled={pending} onClick={() => run(() => setSending(false), () => start(starting.ids))}><Play size={13} /> Turn sending on</button>
+                </div>
+              )}
+              {starting.check.skipped.length > 0 && (
+                <ul className="mt-3 max-h-48 space-y-1 overflow-y-auto rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-sm text-amber-900">
+                  {starting.check.skipped.map((x, i) => {
+                    const fix = fixFor(x.reason);
+                    return <li key={i}><b>{x.name}</b>: {x.reason} {fix && <Link className="font-semibold underline" href={fix[0]}>{fix[1]}</Link>}</li>;
+                  })}
+                </ul>
+              )}
+              <div className="mt-4 flex gap-2">
+                <button className="btn-gold" disabled={pending || !starting.check.done || starting.check.paused} onClick={() => run(() => startCards(starting.ids), () => { setPicked(new Set()); setStarting(null); })}>
+                  {pending ? <Spinner /> : <Play size={14} />} Start {starting.check.done} lead(s)
+                </button>
+                <button className="btn-ghost" onClick={closeStart}>Cancel</button>
+              </div>
+            </>
+          )}
+        </Modal>
+      )}
       {open && <LeadDrawer leadId={open} initialTab={cards.find((c) => c.leadId === open)?.hasDraft ? channel : "details"} onClose={() => setOpen(null)} />}
     </>
   );

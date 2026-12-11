@@ -1,11 +1,11 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const PROTECTED = ["/dashboard", "/lead-generator", "/icp", "/linkedin-sequence", "/leads", "/generated", "/automation", "/inbox", "/campaigns", "/reply-agent", "/accounts", "/suppression", "/settings"];
+const PROTECTED = ["/guide", "/dashboard", "/lead-generator", "/icp", "/linkedin-sequence", "/leads", "/generated", "/automation", "/inbox", "/campaigns", "/reply-agent", "/accounts", "/suppression", "/settings"];
 
 export async function proxy(request: NextRequest) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const url = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_ANON_KEY;
   const demo = process.env.DEMO_MODE === "true" || (!url && process.env.NODE_ENV !== "production");
   const path = request.nextUrl.pathname;
   const isProtected = PROTECTED.some((p) => path === p || path.startsWith(`${p}/`));

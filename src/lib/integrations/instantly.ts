@@ -17,6 +17,46 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return (text ? JSON.parse(text) : {}) as T;
 }
 
+export interface InstantlyAccount {
+  email: string;
+  first_name?: string;
+  last_name?: string;
+  /** 1 active, 2 paused, negative values are connection or sending errors */
+  status?: number;
+  /** 1 warming up */
+  warmup_status?: number;
+  daily_limit?: number | null;
+  stat_warmup_score?: number | null;
+}
+
+/** Details needed to connect a mailbox with a password. 1 = custom IMAP/SMTP, 2 = Google. */
+export interface NewMailbox {
+  email: string;
+  first_name: string;
+  last_name: string;
+  provider_code: 1 | 2;
+  imap_username: string;
+  imap_password: string;
+  imap_host: string;
+  imap_port: number;
+  smtp_username: string;
+  smtp_password: string;
+  smtp_host: string;
+  smtp_port: number;
+  daily_limit: number;
+}
+
+export interface CampaignStats {
+  campaign_id: string;
+  leads_count: number;
+  contacted_count: number;
+  emails_sent_count: number;
+  reply_count: number;
+  bounced_count: number;
+  unsubscribed_count: number;
+  completed_count: number;
+}
+
 export interface InstantlyEmail {
   id: string;
   eaccount: string;
@@ -24,6 +64,8 @@ export interface InstantlyEmail {
   lead: string | null;
   campaign_id: string | null;
   thread_id: string | null;
+  /** 1 sent by a campaign, 2 received, 3 sent by hand, 4 scheduled */
+  ue_type?: number | null;
   subject: string;
   body?: { text?: string; html?: string };
   timestamp_email?: string;
@@ -66,9 +108,19 @@ export interface CampaignPayload {
 }
 
 export const instantly = {
-  listAccounts: () => call<{ items: { email: string; first_name: string; last_name: string; status?: number; daily_limit?: number }[] }>("GET", "/accounts?limit=100"),
+  listAccounts: () => call<{ items: InstantlyAccount[] }>("GET", "/accounts?limit=100"),
+  addAccount: (mailbox: NewMailbox) => call<InstantlyAccount>("POST", "/accounts", mailbox),
+  updateAccount: (email: string, patch: { daily_limit?: number }) => call("PATCH", `/accounts/${encodeURIComponent(email)}`, patch),
+  accountAction: (email: string, action: "pause" | "resume") => call("POST", `/accounts/${encodeURIComponent(email)}/${action}`, {}),
+  removeAccount: (email: string) => call("DELETE", `/accounts/${encodeURIComponent(email)}`),
+  warmup: (email: string, on: boolean) => call("POST", `/accounts/warmup/${on ? "enable" : "disable"}`, { emails: [email] }),
+  startOauth: (provider: "google" | "microsoft") => call<{ session_id: string; auth_url: string }>("POST", `/oauth/${provider}/init`),
+  oauthStatus: (sessionId: string) =>
+    call<{ status: "pending" | "success" | "error" | "expired"; email?: string; error_description?: string }>("GET", `/oauth/session/status/${encodeURIComponent(sessionId)}`),
+  campaignStats: (id: string) => call<CampaignStats[]>("GET", `/campaigns/analytics?id=${encodeURIComponent(id)}`),
   createCampaign: (p: CampaignPayload) => call<{ id: string }>("POST", "/campaigns", p),
   updateCampaign: (id: string, p: CampaignPayload) => call("PATCH", `/campaigns/${id}`, p),
+  deleteCampaign: (id: string) => call("DELETE", `/campaigns/${id}`),
   activate: (id: string) => call("POST", `/campaigns/${id}/activate`, {}),
   pause: (id: string) => call("POST", `/campaigns/${id}/pause`, {}),
   addLeads: (campaign_id: string, leads: Record<string, unknown>[]) =>
@@ -79,6 +131,9 @@ export const instantly = {
       skip_if_in_campaign: true,
     }),
   deleteLead: (id: string) => call("DELETE", `/leads/${id}`),
+  deleteLeads: (campaign_id: string, ids: string[]) => call<{ count: number }>("DELETE", "/leads", { campaign_id, ids }),
+  /** Sent and received mail, newest first. Pass a lead's address to see only theirs. Limited to 20 calls a minute. */
+  listEmails: (lead?: string) => call<{ items: InstantlyEmail[] }>("GET", `/emails?limit=100${lead ? `&lead=${encodeURIComponent(lead)}` : ""}`),
   /** Filter by list_id or campaign; pass starting_after to page. */
   listLeads: (body: { list_id?: string; campaign?: string; starting_after?: string; enrichment_status?: number }) =>
     call<{ items: InstantlyLead[]; next_starting_after?: string }>("POST", "/leads/list", { ...body, limit: 100 }),

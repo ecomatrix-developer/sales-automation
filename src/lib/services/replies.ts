@@ -8,7 +8,9 @@ import { instantly } from "../integrations/instantly";
 import { unipile } from "../integrations/unipile";
 import { button, emailShell, esc, mailReady, sendMail } from "../integrations/mailer";
 import { upsertLeads } from "./leads";
+import { emailHtml } from "../merge";
 import { markDoNotContact, stopSequences } from "./automation";
+import { recordSent } from "./linkedin";
 import { LABELS, type Channel, type Draft, type Lead, type Message, type Stage } from "../types";
 
 const hash = (t: string) => createHash("sha256").update(t).digest("hex");
@@ -24,6 +26,8 @@ export interface Inbound {
   senderName?: string;
   threadRef?: string | null;
   accountRef?: string | null;
+  /** The message answers one of our campaigns, even if the sender address is new to us. */
+  fromCampaign?: boolean;
 }
 
 async function findLead(m: Inbound): Promise<Lead | null> {
@@ -43,7 +47,7 @@ export async function ingestInbound(m: Inbound) {
   let lead = await findLead(m);
   const settings = await getSettings();
   if (!lead) {
-    if (!settings.draft_for_inbound) return;
+    if (!settings.draft_for_inbound && !m.fromCampaign) return;
     const { created } = await upsertLeads(
       [{ email: m.email, full_name: m.senderName || m.email?.split("@")[0] || "Unknown", provider_id: m.providerId, linkedin_url: m.publicIdentifier ? `https://www.linkedin.com/in/${m.publicIdentifier}` : "" }],
       "inbound",
@@ -215,23 +219,25 @@ export async function sendDraft(id: string, by: string) {
           reply_to_uuid: inbound.external_id,
           eaccount: inbound.account_ref,
           subject: draft.subject,
-          body: { text: draft.body, html: esc(draft.body).replace(/\n/g, "<br/>") },
+          body: { text: draft.body, html: emailHtml(draft.body) },
         });
         externalId = sent.id ?? null;
       } else {
         const e = await db().get("enrollments", { lead_id: lead.id, channel: "linkedin" });
         const chat = inbound?.thread_ref ?? e?.chat_id;
         if (!chat) throw new Error("No LinkedIn chat found for this person.");
-        externalId = (await unipile.sendInChat(chat, draft.body)).message_id ?? null;
+        const account = inbound?.account_ref ?? (e?.account_id ? (await db().get("accounts", { id: e.account_id }))?.external_id : null);
+        if (!account) throw new Error("No LinkedIn account is linked to this chat.");
+        externalId = (await unipile.sendInChat(account, chat, draft.body)).message_id ?? null;
       }
     }
 
     await db().update("drafts", { id }, { status: "sent", sent_at: now() });
-    await db().insert("messages", [{
+    await recordSent({
       lead_id: lead.id, channel: draft.channel, direction: "outbound", subject: draft.subject, body: draft.body,
       external_id: externalId, thread_ref: inbound?.thread_ref ?? null, account_ref: inbound?.account_ref ?? null,
       author: "ai_approved", created_at: now(),
-    }]);
+    });
     // "Not interested" gets one polite close, then no further outreach.
     if (draft.label === "not_interested" && lead.email) await suppress("email", lead.email, "not interested");
     await log(by, "reply.sent", "lead", lead.id, draft.channel);

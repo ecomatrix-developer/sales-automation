@@ -10,6 +10,8 @@ import { PROGRESS_STAGES, stagesFor, type Channel, type Enrollment, type Lead, t
 export interface Outcome {
   done: number;
   skipped: { name: string; reason: string }[];
+  /** Set on a preview when the main sending switch is off. */
+  paused?: boolean;
 }
 const nameOf = (l: Lead) => `${l.first_name} ${l.last_name}`.trim() || l.email || "Lead";
 
@@ -47,9 +49,9 @@ export async function enroll(leadIds: string[], channel: Channel, campaignId: st
 }
 
 /** The human action that actually starts outreach for Ready cards. */
-export async function startAutomation(enrollmentIds: string[], actor: string): Promise<Outcome> {
+export async function startAutomation(enrollmentIds: string[], actor: string, dryRun = false): Promise<Outcome> {
   const settings = await getSettings();
-  if (settings.sending_paused) throw new Error("All sending is paused. A super admin can resume it in Settings.");
+  if (settings.sending_paused && !dryRun) throw new Error("Sending is switched off. A super admin turns it on with the button above the board.");
   const ready = await db().list("enrollments", { id: enrollmentIds, stage: "ready", state: "active" });
   const out: Outcome = { done: 0, skipped: [] };
   if (!ready.length) return out;
@@ -94,6 +96,9 @@ export async function startAutomation(enrollmentIds: string[], actor: string): P
     approved.push(e);
   }
 
+  // The confirmation screen asks what would happen without doing it.
+  if (dryRun) return { ...out, done: approved.length, paused: settings.sending_paused };
+
   // Email: hand the leads to the matching Instantly campaign, which owns the schedule.
   const byCampaign = new Map<string, Enrollment[]>();
   approved.filter((e) => e.channel === "email").forEach((e) => byCampaign.set(e.campaign_id!, [...(byCampaign.get(e.campaign_id!) ?? []), e]));
@@ -120,14 +125,22 @@ export async function startAutomation(enrollmentIds: string[], actor: string): P
         }
         await instantly.activate(campaign.instantly_campaign_id!);
       }
+      let started = 0;
       for (const [i, e] of group.entries()) {
-        await db().update("enrollments", { id: e.id }, {
-          stage: "started", external_id: created.find((c) => c.index === i)?.id ?? null, last_error: null, last_activity_at: now(),
-        });
+        const id = created.find((c) => c.index === i)?.id ?? null;
+        if (!isDemo && !id) {
+          // Instantly leaves out duplicates, blocked and invalid addresses without an error.
+          const reason = "Instantly did not accept this address (already in the campaign, blocked or invalid)";
+          await db().update("enrollments", { id: e.id }, { last_error: reason });
+          out.skipped.push({ name: nameOf(leads.get(e.lead_id)!), reason });
+          continue;
+        }
+        await db().update("enrollments", { id: e.id }, { stage: "started", external_id: id, last_error: null, last_activity_at: now() });
+        started++;
         out.done++;
       }
       await db().update("campaigns", { id: campaignId }, { status: "active" });
-      await log(actor, "automation.started", "campaign", campaignId, `${group.length} email lead(s)`);
+      await log(actor, "automation.started", "campaign", campaignId, `${started} email lead(s)`);
     } catch (err) {
       group.forEach((e) => out.skipped.push({ name: nameOf(leads.get(e.lead_id)!), reason: (err as Error).message }));
     }
@@ -168,6 +181,49 @@ export async function markDoNotContact(lead: Lead, reason: string, actor: string
   await log(actor, "lead.do_not_contact", "lead", lead.id, reason);
 }
 
+/**
+ * Takes these cards' people out of their Instantly campaigns, so nothing more is sent.
+ * Throws if Instantly refuses, so nobody is removed here while still being emailed there.
+ */
+export async function removeFromInstantly(cards: Enrollment[]) {
+  if (isDemo) return;
+  const byCampaign = new Map<string, string[]>();
+  for (const e of cards)
+    if (e.channel === "email" && e.external_id && e.campaign_id) byCampaign.set(e.campaign_id, [...(byCampaign.get(e.campaign_id) ?? []), e.external_id]);
+  for (const [campaignId, ids] of byCampaign) {
+    const campaign = await db().get("campaigns", { id: campaignId });
+    if (!campaign?.instantly_campaign_id) continue;
+    for (let i = 0; i < ids.length; i += 500) await instantly.deleteLeads(campaign.instantly_campaign_id, ids.slice(i, i + 500));
+  }
+}
+
+/** Instantly may have sent before our next sync has noticed, so ask it directly. */
+async function alreadyEmailed(e: Enrollment) {
+  const campaign = e.campaign_id ? await db().get("campaigns", { id: e.campaign_id }) : null;
+  if (!campaign?.instantly_campaign_id) return false;
+  let cursor: string | undefined;
+  for (let page = 0; page < 20; page++) {
+    const res = await instantly.listLeads({ campaign: campaign.instantly_campaign_id, starting_after: cursor });
+    const item = res.items?.find((i) => i.id === e.external_id);
+    if (item) return Boolean(item.timestamp_last_contact);
+    cursor = res.next_starting_after;
+    if (!cursor) break;
+  }
+  return false;
+}
+
+/** Dragging a card back to Ready undoes the start, but only while nothing has been sent. */
+async function cancelStart(e: Enrollment, actor: string) {
+  const tooLate = "Something has already been sent, so this card cannot go back to Ready. Move it to Do not disturb to stop it.";
+  if (e.stage !== "started" || e.step > 0 || e.state !== "active") throw new Error(tooLate);
+  if (e.channel === "email" && e.external_id && !isDemo) {
+    if (await alreadyEmailed(e)) throw new Error(tooLate);
+    await instantly.deleteLead(e.external_id);
+  }
+  await db().update("enrollments", { id: e.id }, { stage: "ready", external_id: null, account_id: null, next_action_at: null, last_error: null, retries: 0, last_activity_at: now() });
+  await log(actor, "lead.start_cancelled", "lead", e.lead_id, e.channel);
+}
+
 export async function moveStage(enrollmentId: string, stage: Stage, actor: string) {
   const e = await db().get("enrollments", { id: enrollmentId });
   if (!e) throw new Error("Card not found.");
@@ -178,7 +234,7 @@ export async function moveStage(enrollmentId: string, stage: Stage, actor: strin
     if (lead) await markDoNotContact(lead, "marked do not disturb", actor);
     return;
   }
-  if (stage === "ready") throw new Error("A started sequence cannot go back to Ready.");
+  if (stage === "ready") return cancelStart(e, actor);
   if (stage === "started") throw new Error("Use Start automation to start a sequence.");
   if (!stagesFor(e.channel).some((s) => s.id === stage)) throw new Error("That column is not on this board.");
 

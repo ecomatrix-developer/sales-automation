@@ -30,7 +30,7 @@ export async function recordEvent(provider: string, eventKey: string, payload: u
 }
 
 const stripQuoted = (t: string) => t.split(/\n(?:On .+wrote:|-{2,}\s*Original Message|From: .+)\s*\n?/i)[0].trim() || t.trim();
-const htmlToText = (h: string) => h.replace(/<br\s*\/?>|<\/p>|<\/div>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&");
+const htmlToText = (h: string) => h.replace(/<div><br\s*\/?><\/div>/gi, "\n").replace(/<br\s*\/?>|<\/p>|<\/div>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&");
 
 export async function ingestInstantlyEmail(m: InstantlyEmail) {
   const from = (m.from_address_email || m.lead || "").toLowerCase();
@@ -43,6 +43,7 @@ export async function ingestInstantlyEmail(m: InstantlyEmail) {
     text: stripQuoted(m.body?.text || htmlToText(m.body?.html || "")),
     threadRef: m.thread_id,
     accountRef: m.eaccount,
+    fromCampaign: Boolean(m.campaign_id),
   });
 }
 
@@ -93,6 +94,30 @@ export async function handleInstantlyEvent(ev: InstantlyEvent) {
       await alert("A sending mailbox reported an error", `Mailbox ${ev.email_account ?? "unknown"} has a problem in Instantly.`);
       break;
   }
+}
+
+/** Copies what Instantly has sent into each person's conversation. */
+export async function syncSentEmails(address?: string) {
+  const { items } = await instantly.listEmails(address);
+  let added = 0;
+  for (const m of [...(items ?? [])].reverse()) {
+    if ((m.ue_type !== 1 && m.ue_type !== 3) || !m.lead) continue;
+    if (await db().get("messages", { external_id: m.id })) continue;
+    const lead = await db().get("leads", { email: m.lead.toLowerCase() });
+    if (!lead) continue;
+    try {
+      await db().insert("messages", [{
+        lead_id: lead.id, channel: "email", direction: "outbound", subject: m.subject ?? "",
+        body: (m.body?.text || htmlToText(m.body?.html || "")).trim().slice(0, 20000),
+        external_id: m.id, thread_ref: m.thread_id, account_ref: m.eaccount, author: m.ue_type === 1 ? "sequence" : "human",
+        created_at: m.timestamp_email ?? now(),
+      }]);
+      added++;
+    } catch (e) {
+      if (!(e instanceof UniqueViolation)) throw e;
+    }
+  }
+  return added;
 }
 
 /** Picks up replies and brand-new inbound mail from the Instantly unibox. */

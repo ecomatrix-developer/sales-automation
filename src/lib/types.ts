@@ -226,6 +226,8 @@ export interface Settings {
   linkedin_send_note: boolean;
   window_start: string;
   window_end: string;
+  /** 0 = Sunday */
+  send_days: number[];
   timezone: string;
   owner_name: string;
   owner_email: string;

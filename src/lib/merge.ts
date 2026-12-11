@@ -15,21 +15,28 @@ const GENERIC: Service = {
 export const serviceFor = (lead: Pick<Lead, "best_campaign">, campaigns: Campaign[]): Service =>
   campaigns.find((c) => c.code === lead.best_campaign) ?? GENERIC;
 
+/** Instantly deletes any text that is not inside a tag, so every line gets its own <div>. */
+export const emailHtml = (text: string) =>
+  text.split(/\r?\n/).map((line) => `<div>${line.trim() ? line.replace(/&/g, "&amp;").replace(/</g, "&lt;") : "<br />"}</div>`).join("");
+
 export function mergeVars(lead: Lead, campaign: Service, s: Settings): Record<string, string> {
+  // A campaign may leave these empty; an email must never go out with a hole in it.
+  const oneLiner = campaign.one_liner || campaign.service;
+  const opener = campaign.default_hook || "I came across {{company}} and wanted to reach out.";
   const base: Record<string, string> = {
     ...lead.custom,
     first_name: lead.first_name || "there",
     last_name: lead.last_name,
     company: lead.company || "your company",
     city_or_region: lead.city || lead.country,
-    sector: lead.sector || campaign.sector_default,
-    code: lead.building_code || campaign.code_default,
+    sector: lead.sector || campaign.sector_default || GENERIC.sector_default,
+    code: lead.building_code || campaign.code_default || GENERIC.code_default,
     service: campaign.service,
-    campaign_one_liner: campaign.one_liner,
-    proof_line: campaign.proof_line,
+    campaign_one_liner: oneLiner,
+    proof_line: campaign.proof_line || GENERIC.proof_line,
     booking_link: s.booking_link,
     sender_signature: [s.signature, s.postal_address].filter(Boolean).join("\n"),
   };
-  base.hook = lead.hook || campaign.default_hook.replace(/\{\{company\}\}/g, base.company);
+  base.hook = lead.hook || opener.replace(/\{\{company\}\}/g, base.company);
   return base;
 }

@@ -1,59 +1,126 @@
 import "server-only";
 import { env } from "../env";
 
+const BASE = "https://api.unipile.com/v2";
+
+export class UnipileError extends Error {
+  constructor(public status: number, public type: string, public detail: string) {
+    super(`Unipile ${status}: ${detail || type}`);
+  }
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  if (!env.unipileDsn || !env.unipileKey) throw new Error("Unipile is not connected. Set UNIPILE_DSN and UNIPILE_API_KEY.");
-  const isForm = body instanceof FormData;
-  const res = await fetch(`https://${env.unipileDsn}/api/v1${path}`, {
+  if (!env.unipileKey) throw new Error("Unipile is not connected. Set UNIPILE_API_KEY.");
+  const res = await fetch(BASE + path, {
     method,
-    headers: { "X-API-KEY": env.unipileKey, accept: "application/json", ...(body && !isForm ? { "Content-Type": "application/json" } : {}) },
-    body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
+    headers: { "X-API-KEY": env.unipileKey, accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
     cache: "no-store",
     signal: AbortSignal.timeout(30_000),
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(`Unipile ${res.status}: ${text.slice(0, 300)}`);
-  return (text ? JSON.parse(text) : {}) as T;
+  let json: { type?: string; title?: string; detail?: string } = {};
+  try {
+    json = text ? JSON.parse(text) : {};
+  } catch {
+    if (res.ok) throw new Error("Unipile returned an unreadable response.");
+  }
+  if (!res.ok) throw new UnipileError(res.status, json.type ?? "", json.detail ?? json.title ?? text.slice(0, 200));
+  return json as T;
 }
 
-const form = (fields: Record<string, string>) => {
-  const f = new FormData();
-  Object.entries(fields).forEach(([k, v]) => f.append(k, v));
-  return f;
+const p = (v: string) => encodeURIComponent(v);
+const query = (params: Record<string, string | number | undefined>) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
+  return q.size ? `?${q}` : "";
 };
 
+export interface UnipileAccount {
+  id: string;
+  name?: string;
+  provider: string;
+  status: "running" | "errored" | "disconnected" | "degraded" | "partial";
+}
+export interface UnipileUser {
+  id: string;
+  public_identifier?: string;
+  display_name?: string;
+}
+export interface UnipileProfile extends UnipileUser {
+  specifics?: { network_distance?: string; relation_request_status?: string } | null;
+}
+export interface UnipileChat {
+  id: string;
+  user_id?: string;
+  is_1to1: boolean;
+  last_message_timestamp?: string;
+}
+export interface UnipileMessage {
+  id: string;
+  chat_id: string;
+  sender_id: string;
+  text?: string;
+  timestamp: string;
+  is_sender: boolean;
+  is_event?: boolean;
+  is_deleted?: boolean;
+  sender?: UnipileUser;
+}
+export interface Page<T> {
+  data: T[];
+  next_cursor?: string;
+}
+export interface UnipileWebhook {
+  id: string;
+  url: string;
+  secret: string;
+}
+
+const firstId = (v: string | string[] | null | undefined) => (Array.isArray(v) ? v[0] : (v ?? undefined));
+
 export const unipile = {
-  listAccounts: () => call<{ items: { id: string; name: string; type: string; sources?: { status: string }[] }[] }>("GET", "/accounts"),
-  getProfile: (identifier: string, accountId: string) =>
-    call<{ provider_id: string; public_identifier?: string; first_name?: string; last_name?: string; headline?: string; network_distance?: string; is_relationship?: boolean; invitation?: { type: string; status: string } }>(
-      "GET", `/users/${encodeURIComponent(identifier)}?account_id=${encodeURIComponent(accountId)}`),
-  invite: (account_id: string, provider_id: string, message?: string) =>
-    call<{ invitation_id: string }>("POST", "/users/invite", { account_id, provider_id, ...(message ? { message } : {}) }),
-  sentInvitations: (accountId: string, cursor: string | null) =>
-    call<{ items: { invited_user_id: string | null; invited_user_public_id: string | null }[]; cursor: string | null }>(
-      "GET", `/users/invite/sent?account_id=${encodeURIComponent(accountId)}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`),
-  startChat: (account_id: string, providerId: string, text: string) =>
-    call<{ chat_id: string; message_id?: string }>("POST", "/chats", form({ account_id, attendees_ids: providerId, text })),
-  sendInChat: (chatId: string, text: string) =>
-    call<{ message_id: string }>("POST", `/chats/${encodeURIComponent(chatId)}/messages`, form({ text })),
-  searchParameters: (accountId: string, type: string, keywords: string) =>
-    call<{ items: { id: string; title: string }[] }>("GET", `/linkedin/search/parameters?account_id=${accountId}&type=${type}&keywords=${encodeURIComponent(keywords)}&limit=5`),
-  searchPeople: (accountId: string, body: { keywords?: string; location?: number[] }) =>
-    call<{ items: { id: string; name: string; headline?: string; location?: string; profile_url?: string }[]; paging?: { total_count: number } }>(
-      "POST", `/linkedin/search?account_id=${accountId}&limit=50`, { api: "classic", category: "people", ...body }),
-  hostedAuthLink: (p: { name: string; notify_url: string; success_redirect_url: string }) =>
-    call<{ url: string }>("POST", "/hosted/accounts/link", {
-      type: "create",
-      providers: ["LINKEDIN"],
-      api_url: `https://${env.unipileDsn}`,
-      expiresOn: new Date(Date.now() + 30 * 60_000).toISOString(),
-      ...p,
+  listAccounts: () => call<{ data: UnipileAccount[] }>("GET", "/accounts/?provider=linkedin&limit=100"),
+  getAccount: (id: string) => call<UnipileAccount>("GET", `/accounts/${p(id)}`),
+  deleteAccount: (id: string) => call("DELETE", `/accounts/${p(id)}`),
+  /** Hosted sign-in page. Pass accountId to reconnect an existing account. */
+  authLink: (a: { redirectUri: string; accountId?: string }) =>
+    call<{ link: string }>("POST", "/auth/link", {
+      ...(a.accountId ? { account_id: a.accountId } : { providers: "linkedin" }),
+      redirect_uri: a.redirectUri,
+      expires_on: new Date(Date.now() + 30 * 60_000).toISOString(),
+      config: { linkedin: { products: ["classic"], allow_product_selection: false } },
     }),
-  createWebhook: (source: "messaging" | "users" | "account_status", request_url: string, secret: string) =>
-    call<{ webhook_id: string }>("POST", "/webhooks", {
-      source,
-      request_url,
-      name: `Ecomatrix ${source}`,
-      headers: [{ key: "Content-Type", value: "application/json" }, { key: "x-webhook-secret", value: secret }],
+
+  getProfile: (accountId: string, identifier: string) =>
+    call<UnipileProfile>("GET", `/${p(accountId)}/users/${p(identifier)}?variant=linkedin_classic`),
+  invite: (accountId: string, userId: string, message?: string) =>
+    call("POST", `/${p(accountId)}/users/me/relation-requests`, { user_id: userId, ...(message ? { message } : {}) }),
+  sentInvitations: (accountId: string, cursor?: string) =>
+    call<Page<{ id: string; user?: UnipileUser }>>("GET", `/${p(accountId)}/users/me/relation-requests${query({ type: "sent", limit: 100, cursor })}`),
+  relations: (accountId: string, cursor?: string) =>
+    call<Page<{ id: string; user: UnipileUser }>>("GET", `/${p(accountId)}/users/me/relations${query({ limit: 100, cursor })}`),
+
+  chats: (accountId: string, cursor?: string) => call<Page<UnipileChat>>("GET", `/${p(accountId)}/chats${query({ limit: 50, cursor })}`),
+  getChat: (accountId: string, chatId: string) => call<UnipileChat>("GET", `/${p(accountId)}/chats/${p(chatId)}`),
+  chatMessages: (accountId: string, chatId: string) => call<Page<UnipileMessage>>("GET", `/${p(accountId)}/chats/${p(chatId)}/messages?limit=20`),
+  startChat: async (accountId: string, userId: string, text: string) => {
+    const r = await call<{ chat_id: string; message_id?: string | string[] | null }>("POST", `/${p(accountId)}/inboxes/CLASSIC_PRIMARY/chats/send`, { users_ids: [userId], text });
+    return { chat_id: r.chat_id, message_id: firstId(r.message_id) };
+  },
+  sendInChat: async (accountId: string, chatId: string, text: string) => {
+    const r = await call<{ message_id?: string | string[] | null }>("POST", `/${p(accountId)}/chats/${p(chatId)}/messages/send`, { text });
+    return { message_id: firstId(r.message_id) };
+  },
+
+  listWebhooks: () => call<{ data: UnipileWebhook[] }>("GET", "/webhooks/endpoints/?limit=100"),
+  createWebhook: (url: string) =>
+    call<UnipileWebhook>("POST", "/webhooks/endpoints/", {
+      url,
+      description: "Ecomatrix Outreach",
+      trigger_events: [
+        "message.new", "relation.new", "account.add", "account.reconnect",
+        "account.status.running", "account.status.disconnected", "account.status.errored",
+      ],
     }),
 };

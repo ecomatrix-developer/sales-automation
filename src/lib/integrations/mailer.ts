@@ -1,20 +1,27 @@
 import "server-only";
+import nodemailer, { type Transporter } from "nodemailer";
 import { env } from "../env";
 
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-export const mailReady = () => Boolean(env.resendKey && env.mailFrom);
+export const mailReady = () => Boolean(env.smtpUser && env.smtpPass);
+
+let transport: Transporter | null = null;
+const smtp = () =>
+  (transport ??= nodemailer.createTransport({
+    host: env.smtpHost,
+    port: env.smtpPort,
+    secure: env.smtpPort === 465, // other ports upgrade with STARTTLS
+    requireTLS: true,
+    auth: { user: env.smtpUser, pass: env.smtpPass },
+    connectionTimeout: 15_000,
+    socketTimeout: 20_000,
+  }));
 
 /** Transactional mail (alerts, approvals, invites). Never used for outreach. */
 export async function sendMail(to: string, subject: string, html: string) {
-  if (!mailReady()) throw new Error("Alert email is not configured. Set RESEND_API_KEY and MAIL_FROM.");
-  const res = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${env.resendKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: env.mailFrom, to: [to], subject, html }),
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!res.ok) throw new Error(`Mail provider ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  if (!mailReady()) throw new Error("Alert email is not configured. Set SMTP_USER and SMTP_PASS.");
+  await smtp().sendMail({ from: env.mailFrom || `Ecomatrix Outreach <${env.smtpUser}>`, to, subject, html });
 }
 
 export function emailShell(title: string, inner: string) {

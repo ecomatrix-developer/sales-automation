@@ -1,12 +1,12 @@
 // Creates the first super admin.
-// Usage: node --env-file=.env.local scripts/create-admin.mjs you@company.com "Your Name" "a-long-password"
+// Usage: npm run create-admin -- you@company.com "Your Name" "a-long-password"
 import { createClient } from "@supabase/supabase-js";
 
 const [email, name, password] = process.argv.slice(2);
-const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const url = process.env.SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
 if (!email || !name || !password || password.length < 10 || !url || !key) {
-  console.error('Usage: node --env-file=.env.local scripts/create-admin.mjs email "Full Name" "password (10+ chars)"');
+  console.error('Usage: npm run create-admin -- email "Full Name" "password (10+ chars)"');
   process.exit(1);
 }
 const supabase = createClient(url, key, { auth: { persistSession: false } });

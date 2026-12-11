@@ -60,7 +60,7 @@ export function Thread({ messages }: { messages: { id: string; direction: string
         <li key={m.id} className={`max-w-[88%] rounded-2xl border p-3 text-sm ${m.direction === "outbound" ? "ml-auto border-brand-200 bg-brand-50/90" : "border-slate-200 bg-white"}`}>
           {m.subject && <p className="mb-1 text-xs font-semibold text-brand-700">{m.subject}</p>}
           <p className="whitespace-pre-wrap leading-relaxed">{m.body}</p>
-          <p className="mt-1.5 text-[11px] text-muted">{AUTHOR[m.author] ?? m.author} · {new Date(m.created_at).toISOString().slice(0, 16).replace("T", " ")} UTC</p>
+          <p className="mt-1.5 text-[11px] text-muted">{AUTHOR[m.author] ?? m.author} · {new Date(m.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p>
         </li>
       ))}
     </ul>
