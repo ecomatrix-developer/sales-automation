@@ -5,6 +5,7 @@ import { ChannelSwitch, PageHeader, parseChannel } from "@/components/ui";
 import { can, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { leadsByIds } from "@/lib/queries";
+import { fmtDateTime } from "@/lib/time";
 import { nextAction } from "@/lib/services/linkedin";
 import { boardStatus } from "@/lib/services/readiness";
 import type { Enrollment } from "@/lib/types";
@@ -17,7 +18,7 @@ const ago = (iso: string) => {
   return h < 1 ? "now" : h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 };
 
-const when = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+const when = (iso: string) => fmtDateTime(iso);
 
 function nextStep(e: Enrollment, emails = Infinity) {
   if (e.stage === "ready") return "Waiting for you to start";

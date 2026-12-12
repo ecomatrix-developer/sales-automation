@@ -1,11 +1,6 @@
 "use client";
+import { ErrorScreen } from "@/components/error-screen";
 
-export default function Error({ reset }: { reset: () => void }) {
-  return (
-    <div className="glass p-8 text-center">
-      <h2 className="text-lg font-semibold">This page could not load</h2>
-      <p className="mt-1 text-sm text-muted">Check the database and integration settings, then try again.</p>
-      <button className="btn-primary mt-4" onClick={reset}>Try again</button>
-    </div>
-  );
+export default function AppError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  return <ErrorScreen bare code="500" title="This page could not load" message="Something failed while loading this page. Try again, or open another page from the menu." digest={error.digest} onRetry={reset} />;
 }

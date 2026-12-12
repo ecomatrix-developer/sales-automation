@@ -3,7 +3,8 @@ import { db, UniqueViolation } from "../db";
 import { isDemo } from "../env";
 import { getSettings, log, now, render, suppressionReason } from "../core";
 import { mergeVars, serviceFor } from "../merge";
-import { inWindow } from "../schedule";
+import { todayIST } from "../time";
+import { dueAfter, inWindow } from "../schedule";
 import { unipile, UnipileError } from "../integrations/unipile";
 import { alert } from "./events";
 import type { Account, Campaign, Enrollment, Lead, Message, Settings, Stage } from "../types";
@@ -85,7 +86,7 @@ export async function advance(e: Enrollment, lead: Lead, action: NextAction, ext
   });
   await db().update("enrollments", { id: e.id, state: "active" }, {
     step: e.step + 1, stage: action.messageIndex === 0 ? "message_sent" : "followup_sent", chat_id: extra.chatId ?? e.chat_id,
-    next_action_at: next ? new Date(Date.now() + gap * 86400_000).toISOString() : null,
+    next_action_at: next ? dueAfter(await getSettings(), gap).toISOString() : null,
     state: next ? "active" : "completed", retries: 0, last_error: null, last_activity_at: now(),
   });
 }
@@ -96,13 +97,23 @@ export async function advance(e: Enrollment, lead: Lead, action: NextAction, ext
  * The only LinkedIn calls made here are for the one person being contacted.
  */
 export async function runLinkedin() {
+  const result = await sendDue();
+  if (!isDemo) {
+    const s = await getSettings();
+    if (s.linkedin_mode === "automated" && !s.sending_paused)
+      await checkPendingInvites(await db().list("accounts", { channel: "linkedin", enabled: true, status: "ok" })).catch(() => undefined);
+  }
+  return result;
+}
+
+async function sendDue() {
   const s = await getSettings();
   if (s.sending_paused) return { skipped: "sending paused" };
   if (s.linkedin_mode !== "automated") return { skipped: "manual mode" };
   if (!s.linkedin_sequence_approved) return { skipped: "LinkedIn messages are not approved" };
   if (!inWindow(s)) return { skipped: "outside sending window" };
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIST();
   const accounts = await db().list("accounts", { channel: "linkedin", enabled: true, status: "ok" });
   const due = (await db().list("enrollments", { channel: "linkedin", state: "active" }, { orderBy: "next_action_at" }))
     .filter((e) => e.next_action_at && e.next_action_at <= now() && e.stage !== "ready");
@@ -218,6 +229,32 @@ export async function runLinkedin() {
   return { sent };
 }
 
+/**
+ * Webhooks cannot reach an app running on your own computer, so an accepted invitation would never be noticed.
+ * Each person still waiting is looked at about every 10 minutes, a few per run, and only their own profile is read.
+ */
+async function checkPendingInvites(accounts: Account[]) {
+  const tenMinutes = new Date(Date.now() - 9 * 60_000).toISOString();
+  const waiting = (await db().list("enrollments", { channel: "linkedin", state: "active", connection_status: "pending" })).slice(0, 50);
+  let looked = 0;
+  for (const e of waiting) {
+    if (looked >= 5) break;
+    const account = accounts.find((a) => a.id === e.account_id) ?? accounts[0];
+    const lead = await db().get("leads", { id: e.lead_id });
+    if (!account || !lead?.public_identifier || e.last_activity_at > new Date(Date.now() - 5 * 60_000).toISOString()) continue;
+    if ((lead.custom?.li_checked_at ?? "") > tenMinutes) continue;
+    looked++;
+    try {
+      await db().update("leads", { id: lead.id }, { custom: { ...lead.custom, li_checked_at: now() } });
+      const profile = await unipile.getProfile(account.external_id, lead.public_identifier);
+      if (profile.specifics?.network_distance === "FIRST_DEGREE") await markAccepted({ ...e, account_id: account.id });
+    } catch (err) {
+      await log("system", "linkedin.check_failed", "lead", lead.id, (err as Error).message);
+      break;
+    }
+  }
+}
+
 /** Free accounts get very few invites with a note; when those run out, invite without one. */
 async function invite(accountId: string, userId: string, note: string) {
   try {
@@ -228,8 +265,11 @@ async function invite(accountId: string, userId: string, note: string) {
   }
 }
 
-/** First message goes out a few hours later, not the instant they accept. */
-export const firstMessageAt = () => new Date(Date.now() + (3 + Math.random() * 20) * 3600_000).toISOString();
+/** First message goes out exactly the number of hours set in Settings after they accept. */
+export const firstMessageAt = (s: Settings) => {
+  const day = s.linkedin_sequence.messages[0]?.day ?? 0;
+  return new Date(Date.now() + s.linkedin_first_message_hours * 3600_000 + day * 86400_000).toISOString();
+};
 
 /** Stages that only describe the request, so a newer answer may replace them. A reply stage is never overwritten. */
 const AWAITING: Stage[] = ["started", "request_sent", "declined"];
@@ -240,7 +280,7 @@ export async function markAccepted(e: Enrollment) {
   await db().update("enrollments", { id: e.id }, {
     connection_status: "accepted", step: Math.max(1, e.step), last_activity_at: now(),
     ...(AWAITING.includes(e.stage) ? { stage: "accepted" as const } : {}),
-    ...(resume ? { state: "active" as const, next_action_at: firstMessageAt(), last_error: null } : { next_action_at: null }),
+    ...(resume ? { state: "active" as const, next_action_at: firstMessageAt(await getSettings()), last_error: null } : { next_action_at: null }),
   });
   await log("system", "linkedin.accepted", "lead", e.lead_id);
 }

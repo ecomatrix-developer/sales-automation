@@ -4,6 +4,7 @@ import { rememberPublicUrl } from "@/lib/core";
 import { runGuardrails, secretMatches, syncCampaignLeads, syncInbox, syncSentEmails } from "@/lib/services/events";
 import { runLinkedin } from "@/lib/services/linkedin";
 import { stepAllRuns } from "@/lib/leadgen/engine";
+import { reportError } from "@/lib/services/errors";
 import { recordHeartbeat } from "@/lib/services/readiness";
 
 export const maxDuration = 60;
@@ -28,11 +29,15 @@ export async function GET(request: Request, { params }: { params: Promise<{ job:
       const result: Record<string, unknown> = {};
       // Email only. LinkedIn is never polled: reading it on a timer gets accounts restricted.
       if (status.instantly)
-        result.email = await syncInbox().then(() => syncSentEmails()).then(syncCampaignLeads).then((updated) => ({ updated })).catch((e: Error) => ({ error: e.message }));
+        result.email = await syncInbox().then(() => syncSentEmails()).then(syncCampaignLeads).then((updated) => ({ updated })).catch(async (e: Error) => {
+          await reportError({ what: "Email sync failed", message: e.message, where: "/api/cron/sync", link: `${env.appUrl}/accounts` });
+          return { error: e.message };
+        });
       return NextResponse.json(result);
     }
     return new NextResponse("Not found", { status: 404 });
   } catch (e) {
+    await reportError({ what: `Background job "${job}" crashed`, message: (e as Error).message, where: `/api/cron/${job}`, detail: (e as Error).stack });
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }
 }

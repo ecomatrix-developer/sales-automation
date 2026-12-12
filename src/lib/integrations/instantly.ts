@@ -96,7 +96,7 @@ export interface InstantlyVerification {
 export interface CampaignPayload {
   name: string;
   campaign_schedule: { schedules: { name: string; timing: { from: string; to: string }; days: Record<string, boolean>; timezone: string }[] };
-  sequences: { steps: { type: "email"; delay: number; variants: { subject: string; body: string }[] }[] }[];
+  sequences: { steps: { type: "email"; delay: number; delay_unit: "hours" | "days"; variants: { subject: string; body: string }[] }[] }[];
   email_list: string[];
   daily_limit: number;
   stop_on_reply: boolean;

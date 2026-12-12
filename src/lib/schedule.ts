@@ -57,3 +57,24 @@ export function nextOpening(s: Window, at = new Date()): string | null {
   }
   return null;
 }
+
+function offsetMinutes(zone: string, at: Date) {
+  const v = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" }).formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? "GMT";
+  const m = /GMT([+-])(\d{2}):(\d{2})/.exec(v);
+  return m ? (m[1] === "-" ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
+}
+
+/**
+ * When a step that is "N days later" falls due.
+ * exact: N x 24 hours after `from`. calendar: the moment the sending window opens, N days later, in the chosen time zone.
+ */
+export function dueAfter(s: Pick<Settings, "step_timing" | "timezone" | "window_start">, days: number, from = new Date()): Date {
+  const target = new Date(from.getTime() + days * 86400_000);
+  if (s.step_timing === "calendar") {
+    const [y, mo, d] = new Intl.DateTimeFormat("en-CA", { timeZone: s.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(target).split("-").map(Number);
+    const [h, mi] = s.window_start.split(":").map(Number);
+    const guess = Date.UTC(y, mo - 1, d, h, mi);
+    return new Date(guess - offsetMinutes(s.timezone, new Date(guess)) * 60_000);
+  }
+  return target;
+}

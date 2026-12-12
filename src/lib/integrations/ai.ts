@@ -199,3 +199,29 @@ export async function researchCompany(p: { model: string; company: string; domai
   if (!result) throw new Error("Research did not return a usable result.");
   return { ...result, score: Math.max(0, Math.min(100, Math.round(result.score))) };
 }
+
+const WriteSchema = z.object({
+  steps: z.array(z.object({
+    day: z.number().describe("Days after the previous milestone: for email the day number from the start, for LinkedIn the days after they accept (the first message is 0)."),
+    subject: z.string().describe("Email subject for the first email only; empty string for everything else."),
+    body: z.string(),
+  })),
+});
+
+export const MERGE_FIELDS = ["first_name", "company", "hook", "city_or_region", "sector", "service", "campaign_one_liner", "proof_line", "sender_signature"];
+
+/** Drafts sequence copy from a plain request. The user reads and edits it before anything is approved or sent. */
+export async function writeSteps(p: { model: string; channel: "email" | "linkedin"; request: string; roles: string[]; existing?: string[]; days?: number[] }) {
+  const channelRules = p.channel === "email"
+    ? "Cold emails from an engineering firm to a named person. Plain text, 60 to 110 words, one clear ask per email, no links in email 1, no hype or exclamation marks. The first email has a subject (under 7 words, no clickbait); follow-ups reply in the same thread so their subject is an empty string. End each email with {{sender_signature}}."
+    : "LinkedIn. Short and human, 25 to 70 words, written like a person, not a template. The connection note (when asked for) is at most 300 characters, with no links, no pitch and no questions. Messages after acceptance never open with 'I hope this finds you well'. No signature block.";
+  const system = `You write outreach copy for Ecomatrix Engineering, a building-performance engineering firm (energy modeling, HVAC loads, BIM, Scan-to-BIM) that works as an extension of design teams in Canada and the US.
+${channelRules}
+Write plain, direct and warm, the way an engineer writes to another engineer. No emojis. Never invent facts, clients, results or numbers.
+You may use these merge fields exactly as written, with double curly braces: ${MERGE_FIELDS.map((f) => `{{${f}}}`).join(", ")}. Use only those.
+Return exactly one entry per requested step, in order.`;
+  const user = `What the person wants:\n${p.request.trim() || "A sensible first sequence for a cold prospect."}\n\nSteps to write:\n${p.roles.map((r, i) => `${i + 1}. ${r}${p.days?.[i] != null ? ` (day ${p.days[i]})` : ""}${p.existing?.[i] ? `\n   Current text, improve it if it helps: ${p.existing[i].slice(0, 800)}` : ""}`).join("\n")}`;
+  const out = await structured({ model: p.model, system, user, schema: WriteSchema, effort: "low" });
+  if (!out || out.steps.length < p.roles.length) throw new Error("The AI did not return usable text. Try again, or make the request a little clearer.");
+  return out.steps.slice(0, p.roles.length);
+}

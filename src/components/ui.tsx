@@ -1,3 +1,4 @@
+import { fmtDateTime } from "@/lib/time";
 import Link from "next/link";
 import { Linkedin, Mail } from "./icons";
 import { STAGES, type Channel, type Stage } from "@/lib/types";
@@ -73,5 +74,4 @@ export const Empty = ({ title, children }: { title: string; children?: React.Rea
 
 export const scoreTone = (n: number | null): Tone => (n == null ? "plain" : n >= 70 ? "good" : n >= 50 ? "warn" : "plain");
 
-export const fmtDate = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC" }) + " UTC" : "";
+export const fmtDate = (iso: string | null) => fmtDateTime(iso);

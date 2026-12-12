@@ -21,7 +21,6 @@ function toInstantly(text: string, s: Settings, campaign: Campaign) {
 
 export function campaignChecks(c: Campaign, s: Settings): string[] {
   const issues: string[] = [];
-  if (!/^[A-Za-z0-9]{1,8}_[A-Za-z0-9]+_[A-Za-z0-9-]+_v\d+$/.test(c.tracking_name)) issues.push("Name the campaign like ServiceID_Audience_Region_Version, for example EM_Consultants_CA-US_v1.");
   if (!c.steps.length) issues.push("Add at least one email step.");
   if (!c.subjects.filter(Boolean).length) issues.push("Add a subject line for email 1.");
   if (!c.sender_emails.length) issues.push("Choose at least one sending mailbox.");
@@ -42,7 +41,9 @@ export function campaignPayload(c: Campaign, s: Settings): CampaignPayload {
       steps: c.steps.map((step, i) => ({
         type: "email" as const,
         // Instantly's delay is the wait after this step before the next one.
-        delay: c.steps[i + 1] ? c.steps[i + 1].day - step.day : 0,
+        delay: c.steps[i + 1] ? (c.steps[i + 1].day - step.day) * (s.step_timing === "calendar" ? 1 : 24) : 0,
+        // exact: 24 hours per day from the moment this email left. calendar: the next day's sending window.
+        delay_unit: (s.step_timing === "calendar" ? "days" : "hours") as "days" | "hours",
         // An empty subject on follow-ups keeps them in the same thread.
         variants: (i === 0 ? c.subjects.filter(Boolean) : [""]).map((subject) => ({
           subject: toInstantly(subject, s, c),

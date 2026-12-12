@@ -24,6 +24,11 @@ export async function saveSettings(patch: Partial<Settings>) {
 
 export async function log(actor: string, action: string, entity = "", entity_id: string | null = null, detail = "") {
   await db().insert("activity", [{ actor, action, entity, entity_id, detail: detail.slice(0, 1000), created_at: now() }]);
+  // Anything the app records as failed is also emailed to the error address, with a link to where it happened.
+  if (/failed$/.test(action) && !action.startsWith("alert.")) {
+    const { reportError, linkFor } = await import("./services/errors");
+    await reportError({ what: action.replace(/[._]/g, " "), message: detail || "No details were given.", where: entity ? `${entity}${entity_id ? ` ${entity_id}` : ""}` : undefined, link: linkFor(entity) });
+  }
 }
 
 let seeded = false;

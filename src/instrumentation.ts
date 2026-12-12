@@ -32,3 +32,19 @@ export function register() {
     setInterval(() => run(job), minutes * 60_000);
   }
 }
+
+/** Called by Next.js for every error thrown while rendering a page or running a route. */
+export async function onRequestError(err: unknown, request: { path: string; method: string }, context: { routeType: string }) {
+  if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  const { reportError, linkFor } = await import("./lib/services/errors");
+  const e = err as Error & { digest?: string };
+  // Redirects and "not found" are normal control flow, not failures.
+  if (/NEXT_REDIRECT|NEXT_NOT_FOUND|NEXT_HTTP_ERROR_FALLBACK/.test(`${e?.message} ${e?.digest}`)) return;
+  await reportError({
+    what: `Page error on ${request.path.split("?")[0]}`,
+    message: e?.message || "Unknown error",
+    where: `${request.method} ${request.path} (${context.routeType})`,
+    link: linkFor("", request.path.split("?")[0]),
+    detail: [e?.digest ? `Error code: ${e.digest}` : "", e?.stack ?? ""].filter(Boolean).join("\n"),
+  });
+}

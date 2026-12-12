@@ -254,7 +254,7 @@ export async function moveStage(enrollmentId: string, stage: Stage, actor: strin
       patch = { stage, step: Math.max(e.step, done), connection_status: stage === "request_sent" ? "pending" : "accepted" };
       if (e.stage === "declined") patch.state = "active";
       if (stage === "request_sent") patch.next_action_at = null;
-      else if (stage === "accepted" && (patch.state ?? e.state) === "active") patch.next_action_at = firstMessageAt();
+      else if (stage === "accepted" && (patch.state ?? e.state) === "active") patch.next_action_at = firstMessageAt(await getSettings());
     }
   } else {
     await stopSequences(e.lead_id);

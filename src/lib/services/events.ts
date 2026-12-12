@@ -4,6 +4,7 @@ import { db, UniqueViolation } from "../db";
 import { env } from "../env";
 import { ensurePublicUrl, getSettings, log, now, suppress } from "../core";
 import { instantly, type InstantlyEmail } from "../integrations/instantly";
+import { reportError } from "./errors";
 import { emailShell, esc, mailReady, sendMail } from "../integrations/mailer";
 import { classifyInbound } from "../integrations/ai";
 import { ingestInbound } from "./replies";
@@ -204,6 +205,7 @@ export async function syncCampaignLeads() {
 export async function alert(subject: string, text: string) {
   const s = await getSettings();
   await log("system", "alert", "workspace", null, `${subject}: ${text}`);
+  await reportError({ what: subject, message: text, where: "Alert" });
   if (!mailReady() || !s.owner_email) return;
   await ensurePublicUrl();
   await sendMail(s.owner_email, subject, emailShell(subject, `<p style="font-size:14px">${esc(text)}</p><p><a href="${env.appUrl}/dashboard">Open the dashboard</a></p>`));

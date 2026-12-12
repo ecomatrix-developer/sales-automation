@@ -1,4 +1,5 @@
 "use client";
+import { fmtDateTime } from "@/lib/time";
 
 import { useCallback, useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
@@ -125,7 +126,8 @@ export function LeadDrawer({ leadId, initialTab = "details", onClose }: { leadId
                       <li key={s.label} className="rounded-xl border border-brand-100 bg-white/70 p-3 text-sm">
                         <p className="mb-1 flex flex-wrap items-center gap-2 text-xs font-semibold text-brand-700">
                           {s.label} <span className="font-normal text-muted">{s.when}</span>
-                          <span className="ml-auto"><Badge tone={s.sent ? "good" : "plain"}>{s.sent ? "Sent" : "Not sent yet"}</Badge></span>
+                          {s.date && <span className="font-normal text-muted">· {s.expected ? "expected " : ""}{fmtDateTime(s.date)}</span>}
+                          <span className="ml-auto"><Badge tone={s.status === "sent" ? "good" : s.status === "scheduled" ? "warn" : "plain"}>{{ sent: "Sent", scheduled: "Scheduled", waiting: s.sent ? "Sent" : "Waiting for them to accept", later: "Not started", stopped: "Stopped" }[s.status]}</Badge></span>
                         </p>
                         {s.subject && <p className="mb-1 font-semibold">{s.subject}</p>}
                         <p className="leading-relaxed whitespace-pre-wrap">{s.body}</p>

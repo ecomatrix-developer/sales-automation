@@ -6,6 +6,8 @@ import { Field, Spinner, useAction, useConfirm } from "./client";
 import { Select } from "./select";
 import { saveSequence } from "@/lib/actions/leadgen";
 import { mergeVars, serviceFor } from "@/lib/merge";
+import { AiWriter } from "./ai-writer";
+import { dayFromNow } from "@/lib/time";
 import type { Campaign, Lead, LinkedinSequence, Settings } from "@/lib/types";
 
 const FIELDS = ["first_name", "company", "hook", "city_or_region", "sector", "service", "campaign_one_liner", "proof_line"];
@@ -25,6 +27,19 @@ export function SequenceEditor({ settings, campaigns, samples, canEdit }: { sett
   const sample = samples.find((s) => s.id === sampleId);
   const vars: Record<string, string> = sample ? mergeVars(sample, serviceFor(sample, campaigns), settings) : {};
   const label = (i: number) => (i === 0 ? "Connection note" : `Message ${i}`);
+  // Predicted dates if someone accepted today: the first message follows after the hours set in Settings.
+  const firstDay = seq.messages[0]?.day ?? 0;
+  const when = (i: number) => (i === 0 ? "when started" : dayFromNow(touches[i].day - firstDay, settings.linkedin_first_message_hours + firstDay * 24));
+  const roles = touches.map((_, i) => (i === 0 ? "Connection note: sent with the invitation, at most 300 characters, no pitch" : i === 1 ? "First message: sent shortly after they accept; thank them and say in one or two lines what we do for firms like theirs" : `Follow-up ${i - 1}: only if there is still no reply; add one useful point and an easy way to say no`));
+  const written = (steps: { day: number; body: string }[], from: number) => {
+    let next = seq;
+    steps.forEach((w, k) => {
+      const idx = from + k;
+      if (idx === 0) next = { ...next, note: w.body.slice(0, 300) };
+      else next = { ...next, messages: next.messages.map((m, mi) => (mi === idx - 1 ? { day: idx >= 2 && steps.length > 1 ? Math.max(1, Math.round(w.day)) : m.day, body: w.body } : m)) };
+    });
+    change(next);
+  };
 
   const change = (next: LinkedinSequence) => {
     setSeq(next);
@@ -36,6 +51,11 @@ export function SequenceEditor({ settings, campaigns, samples, canEdit }: { sett
 
   return (
     <div className="space-y-4">
+      {settings.linkedin_sequence_approved && (
+        <p className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-900">
+          <b>Approved and live.</b> Invitations and messages already sent cannot be changed. Edits apply to the next ones, and saving pauses LinkedIn sending until you approve again.
+        </p>
+      )}
       {canEdit && (
         <div className="glass flex flex-wrap items-center gap-2 p-3">
           <button className="btn-ghost" disabled={pending || !dirty} onClick={() => save(false)}>{pending ? <Spinner /> : <Save size={14} />} Save draft</button>
@@ -47,13 +67,14 @@ export function SequenceEditor({ settings, campaigns, samples, canEdit }: { sett
         <fieldset disabled={!canEdit} className="glass min-w-0 p-4">
           <div className="mb-3 flex flex-wrap items-center gap-1.5">
             {touches.map((_, i) => (
-              <button type="button" key={i} onClick={() => setStep(i)} className={`btn btn-sm ${i === index ? "bg-brand-600 text-white" : "border border-brand-200 bg-white/60 text-brand-700"}`}>{label(i)}</button>
+              <button type="button" key={i} onClick={() => setStep(i)} className={`btn btn-sm ${i === index ? "bg-brand-600 text-white" : "border border-brand-200 bg-white/60 text-brand-700"}`}>{label(i)}{i > 0 && <span className="ml-1 opacity-70">· {when(i)}</span>}</button>
             ))}
             <button type="button" className="btn btn-sm text-brand-600" disabled={seq.messages.length >= 6} onClick={() => { change({ ...seq, messages: [...seq.messages, { day: 7, body: "Hi {{first_name}}, " }] }); setStep(touches.length); }}><Plus size={13} /> Message</button>
           </div>
+          {canEdit && <AiWriter channel="linkedin" roles={roles} current={index} existing={touches.map((t) => t.body)} days={touches.map((t) => t.day)} onWritten={written} placeholder="For example: friendly note to facility managers at hospitals in Ontario, mention energy savings from HVAC retrofits, keep it short." />}
           <p className="mb-2 text-xs text-muted">{index === 0 ? "Sent with the connection request." : index === 1 ? "Sent a few hours after they accept." : "Sent if there is still no reply."}</p>
           {index > 1 && (
-            <div className="mb-2 w-40"><Field label="Days after accept"><input className="input" type="number" min={1} value={current.day} onChange={(e) => update({ day: Number(e.target.value) })} /></Field></div>
+            <div className="mb-2 w-60"><Field label={`Days after accept (≈ ${when(index)})`}><input className="input" type="number" min={1} value={current.day} onChange={(e) => update({ day: Number(e.target.value) })} /></Field></div>
           )}
           <textarea className="input min-h-64 font-mono !text-[13px] leading-relaxed" value={current.body} onChange={(e) => update({ body: e.target.value })} aria-label={label(index)} />
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">

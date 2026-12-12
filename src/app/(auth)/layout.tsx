@@ -9,7 +9,8 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           <Link href="/" className="mb-6 block"><Image src="/brand/logo.png" alt="Ecomatrix Engineering" width={214} height={40} className="mx-auto" priority /></Link>
           {children}
         </div>
-        <p className="mt-4 text-center text-xs text-muted">Ecomatrix Outreach · internal tool</p>
+        <Link href="/" className="btn-ghost mt-4 flex w-full justify-center">← Back to home</Link>
+        <p className="mt-3 text-center text-xs text-muted">Ecomatrix Outreach · internal tool</p>
       </div>
     </main>
   );

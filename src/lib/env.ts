@@ -28,6 +28,8 @@ export const env = {
   mailFrom: v("MAIL_FROM"),
   webhookSecret: v("WEBHOOK_SECRET"),
   cronSecret: v("CRON_SECRET"),
+  /** Everything that breaks is emailed here, with a link to the place it broke. */
+  errorEmail: v("ERROR_EMAIL") || "abeergandhi2@gmail.com",
 };
 
 /**

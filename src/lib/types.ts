@@ -239,6 +239,10 @@ export interface Settings {
   linkedin_cap_min: number;
   linkedin_cap_max: number;
   linkedin_send_note: boolean;
+  /** "exact": a step due after N days goes N x 24 hours after the last one. "calendar": at the start of the sending window N days later. */
+  /** Hours between someone accepting a LinkedIn invitation and the first message going out. */
+  linkedin_first_message_hours: number;
+  step_timing: "exact" | "calendar";
   /** Safety controls. The user's choice and responsibility. */
   linkedin_messages_per_day: number;
   linkedin_gap_min: number;
