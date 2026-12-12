@@ -33,10 +33,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ c
         {isDemo && sample && <SimulateReply leadId={sample.id} channel={channel} />}
         <ChannelSwitch channel={channel} path="/inbox" counts={{ email: all.filter((d) => d.channel === "email").length, linkedin: all.filter((d) => d.channel === "linkedin").length }} />
       </PageHeader>
-      {user.role === "developer" ? (
+      {user.base === "developer" ? (
         <div className="glass"><Empty title="No access">Conversations are not visible to the developer role.</Empty></div>
       ) : (
-        <ApprovalQueue key={channel} items={items} initial={params.draft} canSend={can(user.role, "replies.send") || settings.managers_can_approve} />
+        <ApprovalQueue key={channel} items={items} initial={params.draft} canSend={can(user, "replies.send") || settings.managers_can_approve} />
       )}
     </>
   );

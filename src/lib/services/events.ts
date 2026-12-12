@@ -5,6 +5,7 @@ import { env } from "../env";
 import { ensurePublicUrl, getSettings, log, now, suppress } from "../core";
 import { instantly, type InstantlyEmail } from "../integrations/instantly";
 import { emailShell, esc, mailReady, sendMail } from "../integrations/mailer";
+import { classifyInbound } from "../integrations/ai";
 import { ingestInbound } from "./replies";
 import { markDoNotContact, stopSequences } from "./automation";
 import { pauseEverything } from "./campaigns";
@@ -44,7 +45,24 @@ async function isNewEnquiry(m: InstantlyEmail, from: string) {
   if (!PUBLIC_DOMAINS.includes(domain) && domain === m.eaccount?.split("@")[1]?.toLowerCase()) return false;
   if (m.timestamp_email && Date.now() - Date.parse(m.timestamp_email) > 24 * 3600_000) return false;
   // Pausing a mailbox in the app also stops it taking new enquiries.
-  return (await db().get("accounts", { channel: "email", external_id: m.eaccount }))?.status === "ok";
+  if ((await db().get("accounts", { channel: "email", external_id: m.eaccount }))?.status !== "ok") return false;
+  return genuineEnquiry(m, from);
+}
+
+/**
+ * The AI reads the mail and says whether a real person is asking us something. The verdict is
+ * remembered, so each email is judged once. If the AI is unreachable the email is left for the next check.
+ */
+async function genuineEnquiry(m: InstantlyEmail, from: string) {
+  const key = `classified:${m.id}`;
+  const prior = await db().get("webhook_events", { event_key: key });
+  if (prior) return (prior.payload as { genuine?: boolean }).genuine === true;
+  const text = stripQuoted(m.body?.text || htmlToText(m.body?.html || ""));
+  const verdict = await classifyInbound({ model: (await getSettings()).ai_model, from, subject: m.subject ?? "", body: text }).catch(() => null);
+  if (!verdict) return false; // not remembered, so it is judged again next time
+  await recordEvent("classifier", key, verdict).catch(() => undefined);
+  if (!verdict.genuine) await log("system", "inbound.ignored", "email", null, `${from}: ${verdict.kind}. ${verdict.reason}`.slice(0, 300));
+  return verdict.genuine;
 }
 
 export async function ingestInstantlyEmail(m: InstantlyEmail) {

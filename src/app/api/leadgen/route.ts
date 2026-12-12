@@ -8,7 +8,7 @@ export const maxDuration = 60;
 /** The open results page calls this to move a search forward. A route, so it never blocks button clicks. */
 export async function POST(request: Request) {
   const user = await currentUser();
-  if (!user || !can(user.role, "leads.bulk")) return new NextResponse("Forbidden", { status: 403 });
+  if (!user || !can(user, "leads.bulk")) return new NextResponse("Forbidden", { status: 403 });
   const id = new URL(request.url).searchParams.get("run");
   if (!id) return new NextResponse("Missing run", { status: 400 });
   try {

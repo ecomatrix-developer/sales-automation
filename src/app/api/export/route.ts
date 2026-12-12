@@ -16,7 +16,7 @@ const safe = (v: unknown) => {
 
 export async function GET(request: Request) {
   const user = await currentUser();
-  if (!user || !can(user.role, "leads.bulk")) return new NextResponse("Forbidden", { status: 403 });
+  if (!user || !can(user, "leads.bulk")) return new NextResponse("Forbidden", { status: 403 });
   const q = new URL(request.url).searchParams;
   const format = q.get("format") === "xlsx" ? "xlsx" : "csv";
   const runId = q.get("run");

@@ -114,6 +114,15 @@ export function CampaignEditor({ initial, mailboxes, settings, sample, issues, c
         <Field label="Default first line" hint="Used when a lead has no personal hook."><input className="input" value={c.default_hook} onChange={(e) => set({ default_hook: e.target.value })} /></Field>
         <Field label="Default sector"><input className="input" value={c.sector_default} onChange={(e) => set({ sector_default: e.target.value })} /></Field>
         <Field label="Default building code"><input className="input" value={c.code_default} onChange={(e) => set({ code_default: e.target.value })} /></Field>
+        <Field label="Signature for this campaign" hint="Replaces {{sender_signature}}. Leave empty to sign with the owner name only.">
+          <div className="space-y-1.5">
+            <textarea className="input min-h-20" value={c.signature} onChange={(e) => set({ signature: e.target.value })} placeholder="Anup Rathi&#10;Founder & CEO, Ecomatrix Engineering&#10;+1 (204) 894 0387 · ecomatrix.io" />
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-ghost btn-sm" onClick={() => set({ signature: "" })}>Name only</button>
+              <button type="button" className="btn-ghost btn-sm" onClick={() => set({ signature: `${settings.owner_name}\nFounder & CEO, Ecomatrix Engineering\necomatrix.io\nIf this isn't relevant, reply "no thanks" and I won't write again.` })}>Name, title and website</button>
+            </div>
+          </div>
+        </Field>
         <Field label="LinkedIn follow-up line" hint="Fills {{proof_line}} for people matched to this service."><input className="input" value={c.proof_line} onChange={(e) => set({ proof_line: e.target.value })} /></Field>
         <Field label="Daily limit for this campaign" hint={`Workspace limit: ${settings.email_daily_limit}`}><input className="input" type="number" min={1} max={100} value={c.daily_limit} onChange={(e) => set({ daily_limit: Number(e.target.value) })} /></Field>
             <div>

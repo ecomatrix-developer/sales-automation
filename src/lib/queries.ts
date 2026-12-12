@@ -7,8 +7,8 @@ const mask = (v: string | null) => (v ? v.replace(/^(.).*(@.*)?$/, (_, a, d) => 
 
 /** Managers see their own leads plus the unassigned pool; developers see masked data. */
 export function scopeLeads(user: SessionUser, leads: Lead[]): Lead[] {
-  if (user.role === "super_admin") return leads;
-  if (user.role === "manager") return leads.filter((l) => !l.owner_id || l.owner_id === user.id);
+  if (user.base === "super_admin") return leads;
+  if (user.base === "manager") return leads.filter((l) => !l.owner_id || l.owner_id === user.id);
   return leads.map((l) => ({
     ...l, email: mask(l.email), phone: l.phone ? "•••" : "", last_name: l.last_name.slice(0, 1), linkedin_url: null, public_identifier: l.public_identifier ? "•••" : null, notes: "",
   }));

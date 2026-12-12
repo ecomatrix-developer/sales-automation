@@ -47,6 +47,8 @@ export const DEFAULT_SETTINGS: Settings = {
   signature: DEFAULT_SIGNATURE,
   bounce_threshold: 2,
   max_per_company_week: 2,
+  nurture_days: 60,
+  email_after_linkedin_days: 3,
   ai_model: "claude-opus-5-5",
   icp: DEFAULT_ICP,
   linkedin_sequence: DEFAULT_LINKEDIN_SEQUENCE,
@@ -74,7 +76,7 @@ Never
 
 const seq = (steps: [number, string][]) => steps.map(([day, body]) => ({ day, subject: "", body: `Hi {{first_name}},\n\n${body}\n\n{{sender_signature}}` }));
 
-type Seed = Omit<Campaign, "id" | "created_at" | "instantly_campaign_id" | "status" | "synced_at" | "sender_emails" | "daily_limit">;
+type Seed = Omit<Campaign, "id" | "created_at" | "instantly_campaign_id" | "status" | "synced_at" | "sender_emails" | "daily_limit" | "signature">;
 
 export const CAMPAIGN_SEEDS: Seed[] = [
   {

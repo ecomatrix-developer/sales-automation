@@ -22,7 +22,7 @@ export default async function Page() {
         settings={settings}
         campaigns={campaigns}
         samples={leads.filter((l) => l.public_identifier).slice(0, 30)}
-        canEdit={can(user.role, "campaigns.manage")}
+        canEdit={can(user, "campaigns.manage")}
       />
     </>
   );

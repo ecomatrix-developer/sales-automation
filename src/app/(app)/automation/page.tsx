@@ -50,7 +50,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ c
 
   const cards: KanbanCard[] = mine.map((e) => {
     const l = leads.get(e.lead_id)!;
-    const reply = user.role === "developer" ? undefined : messages.find((m) => m.lead_id === l.id && m.direction === "inbound");
+    const reply = user.base === "developer" ? undefined : messages.find((m) => m.lead_id === l.id && m.direction === "inbound");
     return {
       id: e.id, leadId: l.id, name: `${l.first_name} ${l.last_name}`.trim(), title: l.title, company: l.company,
       campaign: e.campaign_id ? byId.get(e.campaign_id)?.code ?? "?" : l.best_campaign ?? "", campaignId: e.campaign_id, stage: e.stage,
@@ -84,11 +84,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ c
         windowOpen={status.windowOpen}
         nextOpening={status.nextOpening}
         blockers={status.blockers}
-        canManage={can(user.role, "settings.manage")}
-        canRun={can(user.role, "automation.run")}
+        canManage={can(user, "settings.manage")}
+        canRun={can(user, "automation.run")}
       />
       {channel === "linkedin" && settings.linkedin_mode === "manual" && <TaskList tasks={tasks} />}
-      <Kanban key={channel} cards={cards} channel={channel} campaigns={campaigns.map(({ id, code, name }) => ({ id, code, name }))} canStart={can(user.role, "automation.run")} />
+      <Kanban key={channel} cards={cards} channel={channel} campaigns={campaigns.map(({ id, code, name }) => ({ id, code, name }))} canStart={can(user, "automation.run")} noteDefault={settings.linkedin_send_note} />
     </>
   );
 }

@@ -81,9 +81,14 @@ export async function startAutomation(enrollmentIds: string[], actor: string, dr
         : campaign.status === "paused" ? `campaign ${campaign.code} is paused`
         : !campaign.instantly_campaign_id ? `campaign ${campaign.code} is not synced to Instantly`
         : null;
+    // LinkedIn first: the email for the same person starts a few days after the invitation.
+    const liSent = e.channel === "email" && settings.email_after_linkedin_days > 0
+      ? all.find((o) => o.lead_id === e.lead_id && o.channel === "linkedin" && o.connection_status === "pending" && Date.now() - Date.parse(o.last_activity_at) < settings.email_after_linkedin_days * 86400_000)
+      : undefined;
     const reason =
       (await suppressionReason(lead)) ??
       blocked ??
+      (liSent ? `LinkedIn invitation went ${Math.max(0, Math.floor((Date.now() - Date.parse(liSent.last_activity_at)) / 86400_000))} day(s) ago; email starts ${settings.email_after_linkedin_days} days after it` : null) ??
       (otherCampaign ? "already in an active sequence for another campaign"
       : lead.company_domain && !group.has(lead.id) && group.size >= settings.max_per_company_week ? `limit of ${settings.max_per_company_week} people per company this week`
       : null);

@@ -117,7 +117,7 @@ async function createDraft(lead: Lead, message: Message) {
   try {
     result = await runAgent(lead, message.channel, await history(lead.id, message.channel));
   } catch (e) {
-    result = { label: "needs_human", sentiment: "neutral", meeting_booked: false, subject: "", reply: "", reasoning: `AI error: ${(e as Error).message.slice(0, 200)}` };
+    result = { label: "needs_human", sentiment: "neutral", meeting_booked: false, subject: "", reply: "", reasoning: `AI error: ${(e as Error).message.slice(0, 200)}`, return_date: "", referral_name: "", referral_email: "", referral_title: "" };
   }
 
   if (result.label === "unsubscribe") {
@@ -126,6 +126,7 @@ async function createDraft(lead: Lead, message: Message) {
   }
   const stage = result.meeting_booked ? "meeting" : stageFor[result.label];
   if (stage) await db().update("enrollments", { lead_id: lead.id, channel: message.channel }, { stage, last_activity_at: now() });
+  await followUpFor(lead, message, result);
   if (result.label === "out_of_office") return;
 
   const older = await db().list("drafts", { lead_id: lead.id, channel: message.channel, status: ["pending", "failed"] });
@@ -141,6 +142,39 @@ async function createDraft(lead: Lead, message: Message) {
   }]);
   await log("system", "reply.drafted", "lead", lead.id, `${LABELS[result.label]}: waiting for approval`);
   await alertOwner(lead, message, draft, token);
+}
+
+/**
+ * Every kind of reply has a next step. "Not now" and out-of-office come back as a dated follow-up in My day,
+ * and a referral becomes a new contact linked to whoever pointed us to them.
+ */
+async function followUpFor(lead: Lead, message: Message, result: AgentReply) {
+  const settings = await getSettings();
+  const inDays = (n: number) => new Date(Date.now() + n * 86400_000).toISOString();
+  const name = `${lead.first_name} ${lead.last_name}`.trim();
+  try {
+    if (result.label === "not_now") {
+      await db().update("leads", { id: lead.id }, { follow_up_at: inDays(settings.nurture_days), follow_up_note: "Said not now. Check back." });
+    } else if (result.label === "out_of_office") {
+      const back = /^\d{4}-\d{2}-\d{2}$/.test(result.return_date) ? Date.parse(`${result.return_date}T09:00:00Z`) + 86400_000 : null;
+      await db().update("leads", { id: lead.id }, {
+        follow_up_at: back && back > Date.now() ? new Date(back).toISOString() : inDays(7),
+        follow_up_note: result.return_date ? `Out of office until ${result.return_date}. Restart the sequence.` : "Out of office. Restart the sequence.",
+      });
+    } else if (result.label === "referral") {
+      const email = result.referral_email.trim().toLowerCase();
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && result.referral_name.trim()) {
+        const out = await upsertLeads([{ email, full_name: result.referral_name.trim(), title: result.referral_title, company: lead.company, website: lead.website, country: lead.country, city: lead.city, notes: `Referred by ${name} (${lead.email ?? "no email"}).` }], "inbound");
+        await log("system", "lead.referral_created", "lead", lead.id, `${result.referral_name} <${email}>${out.created.length ? "" : " (already known)"}`);
+        await db().update("leads", { id: lead.id }, { follow_up_note: `Referred us to ${result.referral_name}.` });
+      } else {
+        await db().update("leads", { id: lead.id }, { follow_up_at: inDays(2), follow_up_note: result.referral_name ? `Pointed us to ${result.referral_name}, no email given. Find it and add them.` : "Asked us to talk to someone else, no name given." });
+      }
+    }
+  } catch (e) {
+    await log("system", "followup.failed", "lead", lead.id, (e as Error).message);
+  }
+  void message;
 }
 
 async function alertOwner(lead: Lead, message: Message, draft: Draft, token: string) {

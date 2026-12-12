@@ -143,15 +143,15 @@ export function Modal({ title, onClose, children, wide, side }: { title: React.R
   if (!mounted) return null;
   // Drawn on the page body: inside a frosted panel, "fixed" would be trapped in that panel.
   return createPortal(
-    <div className={`fixed inset-0 z-[65] flex bg-brand-900/35 backdrop-blur-sm ${side ? "justify-end" : "items-center justify-center p-4"}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" className={`glass-strong flex flex-col overflow-hidden ${side ? "h-full w-full max-w-3xl !rounded-r-none" : `max-h-[92vh] w-full ${wide ? "max-w-3xl" : "max-w-lg"}`}`}>
+    <div className={`fixed inset-0 z-[65] flex bg-brand-900/35 backdrop-blur-sm ${side ? "justify-end" : "items-end justify-center sm:items-center sm:p-4"}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-modal="true" className={`glass-strong flex flex-col overflow-hidden ${side ? "h-full w-full max-w-3xl !rounded-r-none" : `max-h-[92dvh] w-full !rounded-b-none sm:!rounded-2xl ${wide ? "max-w-3xl" : "max-w-lg"}`}`}>
         <div className="flex items-start justify-between gap-3 border-b border-brand-100 px-5 py-4">
           <div className="min-w-0 font-display text-lg font-semibold text-brand-800">{title}</div>
           <button type="button" className="btn btn-sm text-muted hover:bg-brand-50" onClick={onClose} aria-label="Close">
             <X size={16} />
           </button>
         </div>
-        <div className="overflow-y-auto p-5">{children}</div>
+        <div className="overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-5">{children}</div>
       </div>
     </div>,
     document.body,

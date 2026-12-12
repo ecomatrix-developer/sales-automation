@@ -22,7 +22,10 @@
 
 @layer base {
   body {
-    @apply text-ink font-sans antialiased min-h-screen;
+    @apply text-ink font-sans antialiased;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow-x: clip;
     background-color: #e9edf6;
     background-image:
       radial-gradient(900px 560px at 8% -5%, rgb(70 96 156 / 0.32), transparent 65%),
@@ -33,12 +36,14 @@
     background-size: auto, auto, auto, 44px 44px, 44px 44px;
     background-attachment: fixed;
   }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   h1, h2, h3 { @apply font-display text-brand-800 tracking-tight; }
   button:not(:disabled), [role="button"] { cursor: pointer; }
 }
 
 @layer components {
   .glass {
+    min-width: 0;
     @apply rounded-2xl border border-white/70 bg-white/55;
     backdrop-filter: blur(18px) saturate(150%);
     box-shadow: 0 1px 0 rgb(255 255 255 / 0.7) inset, 0 12px 32px -18px rgb(30 45 80 / 0.35);
@@ -75,5 +80,23 @@
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: rgb(51 75 127 / 0.25); border-radius: 99px; border: 3px solid transparent; background-clip: content-box; }
 input[type="checkbox"], input[type="radio"] { accent-color: #334b7f; width: 15px; height: 15px; }
+
+/* Phones and tablets: the fixed background repaints badly while scrolling, and 14px inputs make iOS zoom the page. */
+@media (max-width: 1024px), (hover: none) {
+  body { background-attachment: scroll; }
+}
+@media (max-width: 640px) {
+  .input, input, textarea, select { font-size: 16px; }
+  .glass, .glass-strong { backdrop-filter: blur(10px) saturate(140%); -webkit-backdrop-filter: blur(10px) saturate(140%); }
+}
+/* Fingers need bigger targets than a mouse pointer. */
+@media (pointer: coarse) {
+  .btn, .btn-primary, .btn-gold, .btn-ghost, .btn-danger, .btn-success { min-height: 44px; }
+  .btn-sm { min-height: 38px; padding-inline: 0.75rem; }
+  .input { min-height: 44px; }
+  input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; }
+  .table td, .table th { padding-block: 0.75rem; }
+}
+.glass, .glass-strong { -webkit-backdrop-filter: blur(18px) saturate(150%); }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

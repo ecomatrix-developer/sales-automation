@@ -191,7 +191,7 @@ function Spotlight({ step, index, total, title, nextTrack, onNextTrack, onMove, 
     <div data-guide>
       {/* Only dims: clicks pass straight through, so the person can work on the page. */}
       {box && <div className="pointer-events-none fixed z-[70] rounded-2xl ring-2 ring-gold-500 transition-all duration-200" style={{ ...box, boxShadow: "0 0 0 200vmax rgb(15 23 45 / 0.45)" }} />}
-      <div role="dialog" aria-label={step.title} className="glass-strong fixed z-[75] max-h-[60vh] w-[min(380px,calc(100vw-1.5rem))] overflow-y-auto !bg-white p-4 shadow-2xl" style={style}>
+      <div role="dialog" aria-label={step.title} className="glass-strong fixed z-[75] max-h-[60dvh] w-[min(380px,calc(100vw-1.5rem))] overflow-y-auto !bg-white p-4 shadow-2xl" style={style}>
         <div className="flex items-start justify-between gap-2">
           <p className="text-xs font-semibold text-gold-700">{title} · step {index + 1} of {total}</p>
           <button className="btn btn-sm -mt-1 -mr-1 text-muted" aria-label="End guide" onClick={onEnd}><X size={14} /></button>

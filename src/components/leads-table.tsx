@@ -7,7 +7,7 @@ import { Field, Modal, Spinner, useAction, useConfirm, ToastContext } from "./cl
 import { Select } from "./select";
 import { LeadDrawer } from "./lead-drawer";
 import { Badge, Empty, StageBadge, scoreTone } from "./ui";
-import { addLead, deleteLeads, importLeads, researchLeads, sendToAutomation } from "@/lib/actions/leads";
+import { addLead, assignLeads, deleteLeads, importLeads, matchConnections, researchLeads, sendToAutomation } from "@/lib/actions/leads";
 import type { Channel, Lead, Stage } from "@/lib/types";
 import type { LeadInput } from "@/lib/services/leads";
 
@@ -36,7 +36,9 @@ function mapRow(raw: Record<string, string>): LeadInput {
   return out;
 }
 
-export function LeadsTable({ rows, channel, campaigns, role, source }: { rows: Row[]; channel: Channel; campaigns: CampaignRef[]; role: string; source?: string }) {
+export interface Caps { bulk: boolean; delete: boolean; automation: boolean; edit: boolean; masked: boolean }
+
+export function LeadsTable({ rows, channel, campaigns, caps, owners, source }: { rows: Row[]; channel: Channel; campaigns: CampaignRef[]; caps: Caps; owners: { id: string; name: string }[]; source?: string }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -50,7 +52,14 @@ export function LeadsTable({ rows, channel, campaigns, role, source }: { rows: R
   const { run, pending } = useAction();
   const confirm = useConfirm();
   const toast = useContext(ToastContext);
-  const admin = role === "super_admin";
+  const connections = useRef<HTMLInputElement>(null);
+  const uploadConnections = (f: File) =>
+    // LinkedIn puts a few lines of notes above the real header row.
+    f.text().then((t) => {
+      const start = t.search(/^First Name,/im);
+      const parsed = Papa.parse<Record<string, string>>(start > 0 ? t.slice(start) : t, { header: true, skipEmptyLines: true });
+      run(() => matchConnections(parsed.data.map((r) => ({ first: r["First Name"] ?? "", last: r["Last Name"] ?? "", url: r["URL"] ?? "", company: r["Company"] ?? "" }))));
+    });
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -104,23 +113,33 @@ export function LeadsTable({ rows, channel, campaigns, role, source }: { rows: R
           <option value="board">In automation</option>
           {!source && <><option value="generated">Generated</option><option value="upload">Uploaded</option><option value="manual">Added by hand</option><option value="inbound">Inbound</option></>}
         </Select>
-        {admin && (
+        {caps.bulk && (
           <>
+            <input ref={connections} type="file" accept=".csv,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadConnections(f); e.target.value = ""; }} />
+            <button className="btn-ghost" title="LinkedIn → Settings → Data privacy → Get a copy of your data → Connections" onClick={() => connections.current?.click()} disabled={pending}><Upload size={14} /> Match connections</button>
             <input ref={file} type="file" accept=".csv,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ""; }} />
             {!source && <button className="btn-ghost" onClick={() => file.current?.click()} disabled={pending}><Upload size={14} /> Upload CSV</button>}
             <a className="btn-ghost" href={exportUrl("csv")}><Download size={14} /> CSV</a>
             <a className="btn-ghost" href={exportUrl("xlsx")}><Download size={14} /> Excel</a>
           </>
         )}
-        {role !== "developer" && !source && <button className="btn-primary" onClick={() => setModal("add")}><Plus size={14} /> Add lead</button>}
+        {caps.edit && !source && <button className="btn-primary" onClick={() => setModal("add")}><Plus size={14} /> Add lead</button>}
       </div>
 
       {ids.length > 0 && (
         <div className="glass-strong sticky top-3 z-20 mb-3 flex flex-wrap items-center gap-2 p-3">
           <b className="text-sm">{ids.length} selected</b>
-          {admin && <button className="btn-gold" onClick={() => setModal("automation")}><Send size={14} /> Send to automation ({channel === "email" ? "Email" : "LinkedIn"})</button>}
-          {role !== "developer" && <button className="btn-ghost" disabled={pending || ids.length > 3} title="Up to 3 at a time" onClick={() => run(() => researchLeads(ids))}>{pending ? <Spinner /> : <Sparkles size={14} />} Research with AI</button>}
-          {admin && <button className="btn-danger" disabled={pending} onClick={async () => (await confirm(`Delete ${ids.length} lead(s) and their history?`)) && run(() => deleteLeads(ids), () => setSelected(new Set()))}><Trash2 size={14} /> Delete</button>}
+          {caps.automation && <button className="btn-gold" onClick={() => setModal("automation")}><Send size={14} /> Send to automation ({channel === "email" ? "Email" : "LinkedIn"})</button>}
+          {!caps.masked && caps.edit && <button className="btn-ghost" disabled={pending || ids.length > 3} title="Up to 3 at a time" onClick={() => run(() => researchLeads(ids))}>{pending ? <Spinner /> : <Sparkles size={14} />} Research with AI</button>}
+          {caps.bulk && (
+            <Select className="input !w-auto" value="" disabled={pending} aria-label="Assign selected leads"
+              onChange={(e) => { const v = e.target.value; if (v) run(() => assignLeads(ids, v === "__pool" ? null : v), () => setSelected(new Set())); }}>
+              <option value="">Assign to…</option>
+              <option value="__pool">Shared pool (nobody)</option>
+              {owners.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+            </Select>
+          )}
+          {caps.delete && <button className="btn-danger" disabled={pending} onClick={async () => (await confirm(`Delete ${ids.length} lead(s) and their history?`)) && run(() => deleteLeads(ids), () => setSelected(new Set()))}><Trash2 size={14} /> Delete</button>}
           <button className="btn btn-sm text-muted" onClick={() => setSelected(new Set())}>Clear</button>
           {ids.length < shown.length && <button className="btn btn-sm text-brand-600 underline" onClick={() => setSelected(new Set(shown.map((r) => r.id)))}>Select all {shown.length}</button>}
         </div>
@@ -140,7 +159,7 @@ export function LeadsTable({ rows, channel, campaigns, role, source }: { rows: R
                 <td><input type="checkbox" aria-label={`Select ${r.first_name}`} checked={selected.has(r.id)} onChange={() => toggle(r.id)} /></td>
                 <td>
                   <button className="text-left" onClick={() => setOpen(r.id)}>
-                    <span className="block font-semibold text-brand-700 hover:underline">{r.first_name} {r.last_name}</span>
+                    <span className="block font-semibold text-brand-700 hover:underline">{r.first_name} {r.last_name} {r.custom?.first_degree === "yes" && <Badge tone="good">1st</Badge>}{r.follow_up_at && <Badge tone="warn">follow-up {r.follow_up_at.slice(5, 10)}</Badge>}</span>
                     <span className="block text-xs text-muted">{r.title}</span>
                   </button>
                 </td>

@@ -10,7 +10,7 @@ export async function GET(request: Request) {
   await ensurePublicUrl();
   const back = (params: string) => NextResponse.redirect(`${env.appUrl}/accounts?channel=linkedin&${params}`);
   const user = await currentUser();
-  if (!user || !can(user.role, "integrations.manage")) return NextResponse.redirect(`${env.appUrl}/login`);
+  if (!user || !can(user, "integrations.manage")) return NextResponse.redirect(`${env.appUrl}/login`);
 
   const query = new URL(request.url).searchParams;
   const failed = query.get("error_type");

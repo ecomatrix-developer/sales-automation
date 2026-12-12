@@ -37,7 +37,8 @@ function fixFor(reason: string): [string, string] | null {
   return null;
 }
 
-export function Kanban({ cards, channel, campaigns, canStart }: { cards: KanbanCard[]; channel: Channel; campaigns: { id: string; code: string; name: string }[]; canStart: boolean }) {
+export function Kanban({ cards, channel, campaigns, canStart, noteDefault = false }: { cards: KanbanCard[]; channel: Channel; campaigns: { id: string; code: string; name: string }[]; canStart: boolean; noteDefault?: boolean }) {
+  const [withNote, setWithNote] = useState(noteDefault);
   const [campaign, setCampaign] = useState("");
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -111,7 +112,7 @@ export function Kanban({ cards, channel, campaigns, canStart }: { cards: KanbanC
             <section
               key={stage.id}
               aria-label={stage.label}
-              className={`glass flex max-h-[calc(100vh-15rem)] min-h-72 w-68 shrink-0 flex-col ${over === stage.id ? "!bg-white/90 ring-2 ring-gold-500" : ""}`}
+              className={`glass flex max-h-[calc(100dvh-15rem)] min-h-72 w-68 shrink-0 flex-col ${over === stage.id ? "!bg-white/90 ring-2 ring-gold-500" : ""}`}
               onDragOver={(e) => { e.preventDefault(); setOver(stage.id); }}
               onDragLeave={() => setOver(null)}
               onDrop={(e) => { e.preventDefault(); drop(stage.id, e.dataTransfer.getData("text/plain")); }}
@@ -192,8 +193,14 @@ export function Kanban({ cards, channel, campaigns, canStart }: { cards: KanbanC
                   })}
                 </ul>
               )}
+              {channel === "linkedin" && (
+                <label className="mt-3 flex items-start gap-2 rounded-xl border border-brand-100 bg-white/70 p-3 text-sm">
+                  <input type="checkbox" className="mt-0.5" checked={withNote} onChange={(e) => setWithNote(e.target.checked)} />
+                  <span><b>Send the connection note with the invitation</b><span className="block text-xs text-muted">Optional. Unticked, the invitation goes without a note. Free accounts allow only about 5 noted invitations a month, and the note is cut to 300 characters.</span></span>
+                </label>
+              )}
               <div className="mt-4 flex gap-2">
-                <button className="btn-gold" disabled={pending || !starting.check.done || starting.check.paused} onClick={() => run(() => startCards(starting.ids), () => { setPicked(new Set()); setStarting(null); })}>
+                <button className="btn-gold" disabled={pending || !starting.check.done || starting.check.paused} onClick={() => run(() => startCards(starting.ids, channel === "linkedin" ? withNote : undefined), () => { setPicked(new Set()); setStarting(null); })}>
                   {pending ? <Spinner /> : <Play size={14} />} Start {starting.check.done} lead(s)
                 </button>
                 <button className="btn-ghost" onClick={closeStart}>Cancel</button>

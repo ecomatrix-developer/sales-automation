@@ -133,7 +133,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           <h2 className="mb-2 font-semibold">Recent activity</h2>
           {!activity.length && <Empty title="Nothing yet" />}
           <ul className="space-y-2.5 text-sm">
-            {(user.role === "manager" ? [] : activity).map((a) => (
+            {(user.base === "manager" ? [] : activity).map((a) => (
               <li key={a.id}>
                 <p><b>{a.action}</b> <span className="text-muted">{a.detail.slice(0, 80)}</span></p>
                 <p className="text-xs text-muted">{a.actor} · {fmtDate(a.created_at)}</p>

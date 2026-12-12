@@ -13,8 +13,8 @@ async function allowed(draftId: string, sending: boolean) {
   const draft = await db().get("drafts", { id: draftId });
   if (!draft) throw new Error("Draft not found.");
   const lead = await db().get("leads", { id: draft.lead_id });
-  if (!lead || !scopeLeads(user, [lead]).length || !can(user.role, "replies.draft")) throw new Error("Your role does not allow this action.");
-  if (sending && !can(user.role, "replies.send") && !(await getSettings()).managers_can_approve)
+  if (!lead || !scopeLeads(user, [lead]).length || !can(user, "replies.draft")) throw new Error("Your role does not allow this action.");
+  if (sending && !can(user, "replies.send") && !(await getSettings()).managers_can_approve)
     throw new Error("Only a super admin can send replies. Save your edit and ask for approval.");
   return user;
 }

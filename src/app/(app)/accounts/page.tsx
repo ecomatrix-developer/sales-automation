@@ -1,11 +1,12 @@
 import { ensurePublicUrl } from "@/lib/core";
 import { AccountActions, LinkedinControls, MailboxControls } from "@/components/accounts";
 import { Badge, ChannelSwitch, Empty, PageHeader, parseChannel } from "@/components/ui";
-import { can, requireUser } from "@/lib/auth";
+import { can, requirePageAccess } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { env, integrationStatus, isDemo } from "@/lib/env";
 import { instantly, type InstantlyAccount } from "@/lib/integrations/instantly";
 import { mailboxesWithReplyAccess } from "@/lib/services/mailbox-smtp";
+import { domainHealth } from "@/lib/services/domain-health";
 
 export const metadata = { title: "Accounts" };
 
@@ -22,13 +23,13 @@ const SERVICES = [
 ] as const;
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ channel?: string; connected?: string; error?: string }> }) {
-  const user = await requireUser();
+  const user = await requirePageAccess("integrations.manage");
   await ensurePublicUrl();
   const query = await searchParams;
   const channel = parseChannel(query.channel);
   const accounts = await db().list("accounts", { channel }, { orderBy: "name" });
   const status = integrationStatus();
-  const manage = can(user.role, "integrations.manage");
+  const manage = can(user, "integrations.manage");
   const replyReady = channel === "email" && !isDemo ? await mailboxesWithReplyAccess().catch(() => []) : [];
   // Warmup and daily limit change inside Instantly, so they are read live.
   let live: InstantlyAccount[] = [];
@@ -40,6 +41,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ c
       liveError = (e as Error).message;
     }
   }
+  // Mail records for each sending domain, checked live.
+  const domains = channel === "email" && !isDemo ? [...new Set(accounts.map((a) => a.external_id.split("@")[1]?.toLowerCase()).filter(Boolean))] : [];
+  const health = await Promise.all(domains.map((d) => domainHealth(d).catch(() => null)));
   return (
     <>
       <PageHeader title="Accounts" description="Connect and manage your sending mailboxes and LinkedIn profiles.">
@@ -48,6 +52,27 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ c
       </PageHeader>
       {query.connected && <p className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-sm text-emerald-900">LinkedIn account connected.</p>}
       {query.error && <p className="mb-3 rounded-xl border border-red-200 bg-red-50/80 px-4 py-3 text-sm text-red-900">LinkedIn was not connected ({query.error.slice(0, 80)}). Please try again.</p>}
+      {health.some(Boolean) && (
+        <section className="glass mb-3 p-4">
+          <h2 className="mb-1 font-semibold">Before you send: mail records</h2>
+          <p className="mb-2 text-xs text-muted">SPF, DKIM and DMARC decide whether cold email reaches the inbox. Fix any red item at your domain host before launching a campaign.</p>
+          <ul className="space-y-1.5 text-sm">
+            {health.filter(Boolean).map((h) => (
+              <li key={h!.domain} className="flex flex-wrap items-center gap-2">
+                <b className="min-w-40">{h!.domain}</b>
+                {h!.managed ? <Badge tone="plain">Managed by the mail provider</Badge> : (
+                  <>
+                    <Badge tone={h!.spf ? "good" : "bad"}>SPF {h!.spf ? "found" : "missing"}</Badge>
+                    <Badge tone={h!.dkim ? "good" : "warn"}>DKIM {h!.dkim ? "found" : "not found"}</Badge>
+                    <Badge tone={h!.dmarc ? "good" : "bad"}>DMARC {h!.dmarc ? `found${h!.dmarcPolicy ? ` (${h!.dmarcPolicy})` : ""}` : "missing"}</Badge>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-muted">DKIM uses a selector name we may not guess, so &ldquo;not found&rdquo; is a prompt to check, not proof. Also add the domain to <a className="underline" href="https://postmaster.google.com" target="_blank" rel="noreferrer">Google Postmaster Tools</a> and keep warm-up running about a week before the first campaign.</p>
+        </section>
+      )}
       {liveError && <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-900">Could not read Instantly right now: {liveError}</p>}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {accounts.map((a) => {

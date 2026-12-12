@@ -32,7 +32,7 @@ export async function sequencesFor(lead: Lead, enrollments: Enrollment[]): Promi
       channel: "linkedin",
       title: "LinkedIn sequence",
       steps: [
-        { label: "Connection request", when: "First", subject: "", body: settings.linkedin_send_note ? render(note, vars) : "(sent without a note)", sent: e.step > 0 },
+        { label: "Connection request", when: "First", subject: "", body: (lead.custom?.linkedin_note ? lead.custom.linkedin_note === "yes" : settings.linkedin_send_note) ? render(note, vars) : "(sent without a note)", sent: e.step > 0 },
         ...messages.map((m, i) => ({ label: `Message ${i + 1}`, when: i === 0 ? "After they accept" : `Day ${m.day} after accepting`, subject: "", body: render(m.body, vars), sent: e.step > i + 1 })),
       ],
     }];

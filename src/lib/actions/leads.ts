@@ -40,7 +40,7 @@ export async function addLead(input: LeadInput) {
     const user = await requirePermission("leads.edit");
     const out = await upsertLeads([input], "manual");
     if (out.skipped) throw new Error("Add an email, a LinkedIn profile URL, or a name and company.");
-    if (user.role === "manager" && out.created[0]) await db().update("leads", { id: out.created[0].id }, { owner_id: user.id });
+    if (user.base === "manager" && out.created[0]) await db().update("leads", { id: out.created[0].id }, { owner_id: user.id });
     return out.created.length ? "Lead added." : "That person already exists; empty fields were filled in.";
   });
 }
@@ -110,9 +110,16 @@ export async function sendToAutomation(ids: string[], channel: Channel, campaign
   });
 }
 
-export async function startCards(enrollmentIds: string[]) {
+export async function startCards(enrollmentIds: string[], withNote?: boolean) {
   return run(async () => {
     const user = await requirePermission("automation.run");
+    // LinkedIn: remember, per person, whether their invitation carries the note.
+    if (withNote !== undefined) {
+      for (const e of await db().list("enrollments", { id: enrollmentIds, channel: "linkedin" })) {
+        const lead = await db().get("leads", { id: e.lead_id });
+        if (lead) await db().update("leads", { id: lead.id }, { custom: { ...lead.custom, linkedin_note: withNote ? "yes" : "no" } });
+      }
+    }
     const out = await startAutomation(enrollmentIds, user.name);
     if (!out.done && out.skipped.length) throw new Error(describe(out, "started"));
     return describe(out, "started");
@@ -166,7 +173,7 @@ export async function getLeadDetail(leadId: string) {
   const user = await requireUser();
   const lead = (await visibleLeads(user)).find((l) => l.id === leadId);
   if (!lead) return null;
-  const masked = user.role === "developer";
+  const masked = user.base === "developer";
   const enrollments = await db().list("enrollments", { lead_id: leadId });
   // Instantly does the sending, so ask it what has gone to this person.
   if (!isDemo && !masked && lead.email && enrollments.some((e) => e.channel === "email" && e.external_id))
@@ -175,13 +182,13 @@ export async function getLeadDetail(leadId: string) {
     lead,
     enrollments,
     sequences: masked ? [] : await sequencesFor(lead, enrollments),
-    canDelete: can(user.role, "leads.delete"),
+    canDelete: can(user, "leads.delete"),
     messages: masked ? [] : await db().list("messages", { lead_id: leadId }, { orderBy: "created_at" }),
     drafts: masked ? [] : (await db().list("drafts", { lead_id: leadId, status: ["pending", "failed"] })).map((d) => ({ ...d, token_hash: null })),
     campaigns: (await db().list("campaigns", {}, { orderBy: "code" })).map((c) => ({ id: c.id, code: c.code, name: c.name })),
     activity: await db().list("activity", { entity: "lead", entity_id: leadId }, { orderBy: "created_at", desc: true, limit: 30 }),
-    canSend: can(user.role, "replies.send") || (user.role === "manager" && (await getSettings()).managers_can_approve),
-    canEdit: can(user.role, "leads.edit"),
+    canSend: can(user, "replies.send") || (user.base === "manager" && (await getSettings()).managers_can_approve),
+    canEdit: can(user, "leads.edit"),
   };
 }
 
@@ -213,5 +220,157 @@ export async function completeTask(enrollmentId: string, outcome: "done" | "skip
     await advance(e, lead, action);
     await log(user.name, `linkedin.${action.type}`, "lead", lead.id, "done by hand");
     return "Recorded.";
+  });
+}
+
+/* ----------------------------------------------- Activities and follow-ups */
+
+const ACTIVITY_TYPES = { call: "Call", meeting: "Meeting", email: "Email by hand", note: "Note" } as const;
+
+/** Logs a call, meeting or note against a lead, and optionally sets the date to follow up. */
+export async function logLeadActivity(leadId: string, input: { type: keyof typeof ACTIVITY_TYPES; text: string; followUp?: string }) {
+  return run(async () => {
+    const user = await requirePermission("leads.edit");
+    await assertVisible(user, [leadId]);
+    if (!(input.type in ACTIVITY_TYPES)) throw new Error("Choose what happened.");
+    const text = input.text.trim().slice(0, 1000);
+    if (!text) throw new Error("Write a line about what happened.");
+    await log(user.name, `lead.${input.type}`, "lead", leadId, text);
+    const patch: Partial<Lead> = { updated_at: now() };
+    if (input.followUp) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(input.followUp)) throw new Error("Pick a valid follow-up date.");
+      patch.follow_up_at = `${input.followUp}T09:00:00.000Z`;
+      patch.follow_up_note = text.slice(0, 200);
+    }
+    await db().update("leads", { id: leadId }, patch);
+    return input.followUp ? `${ACTIVITY_TYPES[input.type]} logged. Follow-up set for ${input.followUp}.` : `${ACTIVITY_TYPES[input.type]} logged.`;
+  });
+}
+
+export async function setFollowUp(leadId: string, action: "done" | { snoozeDays: number }) {
+  return run(async () => {
+    const user = await requirePermission("leads.edit");
+    await assertVisible(user, [leadId]);
+    if (action === "done") {
+      await db().update("leads", { id: leadId }, { follow_up_at: null, follow_up_note: "" });
+      await log(user.name, "lead.follow_up_done", "lead", leadId);
+      return "Follow-up done.";
+    }
+    const days = Math.min(Math.max(Math.round(action.snoozeDays), 1), 90);
+    await db().update("leads", { id: leadId }, { follow_up_at: new Date(Date.now() + days * 86400_000).toISOString() });
+    return `Snoozed for ${days} day(s).`;
+  });
+}
+
+/* ----------------------------------------------------- Assign, merge, match */
+
+/** Gives leads to one person, or back to the shared pool when ownerId is empty. */
+export async function assignLeads(ids: string[], ownerId: string | null) {
+  return run(async () => {
+    const user = await requirePermission("leads.bulk");
+    await assertVisible(user, ids);
+    if (ownerId && !(await db().get("profiles", { id: ownerId, active: true }))) throw new Error("That person is not an active team member.");
+    await db().update("leads", { id: ids }, { owner_id: ownerId, updated_at: now() });
+    await log(user.name, "leads.assigned", "leads", null, `${ids.length} to ${ownerId ?? "the shared pool"}`);
+    return `${ids.length} lead(s) ${ownerId ? "assigned" : "moved to the shared pool"}.`;
+  });
+}
+
+const FILL = ["first_name", "last_name", "title", "company", "company_domain", "website", "phone", "city", "country", "sector", "building_code", "hook", "linkedin_url", "public_identifier", "provider_id", "email", "notes"] as const;
+
+/** Folds one duplicate record into another: everything they did moves across, nothing is lost. */
+export async function mergeLeads(keepId: string, dropId: string) {
+  return run(async () => {
+    const user = await requirePermission("leads.delete");
+    if (keepId === dropId) throw new Error("Choose two different leads.");
+    await assertVisible(user, [keepId, dropId]);
+    const keep = await db().get("leads", { id: keepId });
+    const drop = await db().get("leads", { id: dropId });
+    if (!keep || !drop) throw new Error("One of the leads no longer exists.");
+
+    const patch: Record<string, unknown> = { updated_at: now(), custom: { ...drop.custom, ...keep.custom } };
+    for (const k of FILL) {
+      const mine = keep[k];
+      const theirs = drop[k];
+      if ((mine === null || mine === "" || mine === undefined) && theirs) patch[k] = theirs;
+    }
+    if (drop.notes && keep.notes && drop.notes !== keep.notes) patch.notes = `${keep.notes}\n${drop.notes}`;
+    patch.bucket = Math.min(keep.bucket, drop.bucket);
+    if (drop.score != null && (keep.score == null || drop.score > keep.score)) Object.assign(patch, { score: drop.score, score_reason: drop.score_reason, best_campaign: drop.best_campaign });
+    if (!keep.owner_id && drop.owner_id) patch.owner_id = drop.owner_id;
+
+    // Their sequences: keep the survivor's own, and stop the duplicate's from sending.
+    const dropEnrollments = await db().list("enrollments", { lead_id: dropId });
+    const keepChannels = new Set((await db().list("enrollments", { lead_id: keepId })).map((e) => e.channel));
+    for (const e of dropEnrollments) {
+      if (e.channel === "email" && e.external_id && !isDemo) await removeFromInstantly([e]).catch(() => undefined);
+      if (keepChannels.has(e.channel)) await db().remove("enrollments", { id: e.id });
+      else await db().update("enrollments", { id: e.id }, { lead_id: keepId });
+    }
+    // Unique columns must be freed before the survivor takes them.
+    await db().update("leads", { id: dropId }, { email: null, public_identifier: null });
+    await db().update("leads", { id: keepId }, patch as Partial<Lead>);
+    await db().update("messages", { lead_id: dropId }, { lead_id: keepId });
+    await db().update("drafts", { lead_id: dropId }, { lead_id: keepId });
+    await db().update("prospects", { lead_id: dropId }, { lead_id: keepId });
+    await db().update("activity", { entity: "lead", entity_id: dropId }, { entity_id: keepId });
+    await db().remove("leads", { id: dropId });
+    await log(user.name, "leads.merged", "lead", keepId, `${drop.first_name} ${drop.last_name} merged in`);
+    return "Merged into one record.";
+  });
+}
+
+export interface DuplicateGroup { reason: string; leads: { id: string; name: string; company: string; email: string | null; created_at: string }[] }
+
+/** Possible duplicates: same person at the same company domain, or the same phone number. */
+export async function findDuplicates(): Promise<DuplicateGroup[]> {
+  const user = await requirePermission("leads.delete");
+  const all = await visibleLeads(user);
+  const groups = new Map<string, { reason: string; leads: Lead[] }>();
+  const add = (key: string, reason: string, l: Lead) => groups.set(key, { reason, leads: [...(groups.get(key)?.leads ?? []), l] });
+  for (const l of all) {
+    const name = `${l.first_name} ${l.last_name}`.trim().toLowerCase();
+    if (name && l.company_domain) add(`n:${name}|${l.company_domain}`, "Same name at the same company", l);
+    const phone = l.phone.replace(/\D/g, "");
+    if (phone.length >= 7) add(`p:${phone}`, "Same phone number", l);
+  }
+  const seen = new Set<string>();
+  const out: DuplicateGroup[] = [];
+  for (const g of groups.values()) {
+    if (g.leads.length < 2) continue;
+    const sig = g.leads.map((l) => l.id).sort().join();
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    out.push({ reason: g.reason, leads: g.leads.map((l) => ({ id: l.id, name: `${l.first_name} ${l.last_name}`.trim(), company: l.company, email: l.email, created_at: l.created_at })) });
+  }
+  return out.slice(0, 50);
+}
+
+/**
+ * Matches LinkedIn's Connections.csv against the lead list. People you are already connected to
+ * need no invitation: they are marked 1st-degree and go straight to a personal message.
+ */
+export async function matchConnections(rows: { first: string; last: string; url: string; company: string }[]) {
+  return run(async () => {
+    const user = await requirePermission("leads.bulk");
+    const leads = await visibleLeads(user);
+    const slug = (u: string) => u.toLowerCase().match(/linkedin\.com\/in\/([^/?#]+)/)?.[1]?.replace(/\/$/, "") ?? "";
+    const bySlug = new Map(leads.filter((l) => l.public_identifier).map((l) => [l.public_identifier!.toLowerCase(), l]));
+    const byName = new Map(leads.map((l) => [`${l.first_name} ${l.last_name}|${l.company}`.toLowerCase(), l]));
+    let matched = 0;
+    let started = 0;
+    for (const r of rows.slice(0, 30000)) {
+      const lead = bySlug.get(slug(r.url)) ?? byName.get(`${r.first} ${r.last}|${r.company}`.toLowerCase());
+      if (!lead || lead.custom.first_degree === "yes") continue;
+      matched++;
+      await db().update("leads", { id: lead.id }, { custom: { ...lead.custom, first_degree: "yes" } });
+      const e = await db().get("enrollments", { lead_id: lead.id, channel: "linkedin" });
+      if (e && ["ready", "started"].includes(e.stage) && e.connection_status === "none") {
+        await markAccepted(e);
+        started++;
+      }
+    }
+    await log(user.name, "leads.connections_matched", "leads", null, `${matched} matched of ${rows.length}`);
+    return `${matched} of your leads are already your LinkedIn connections.${started ? ` ${started} skip the invitation and go straight to a message.` : ""}`;
   });
 }

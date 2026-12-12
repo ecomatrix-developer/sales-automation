@@ -15,7 +15,7 @@ export default async function Page() {
   return (
     <>
       <PageHeader title="Master reply agent" description="One brain for every reply, on email and LinkedIn, across all six services. It drafts; you send." />
-      <AgentStudio key={versions.find((v) => v.active)?.id} versions={versions} docs={docs} canEdit={can(user.role, "agent.manage")} />
+      <AgentStudio key={versions.find((v) => v.active)?.id} versions={versions} docs={docs} canEdit={can(user, "agent.manage")} />
     </>
   );
 }

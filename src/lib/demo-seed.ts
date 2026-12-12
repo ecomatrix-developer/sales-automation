@@ -8,7 +8,7 @@ export function demoData() {
   const ago = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString();
   const campaigns: Campaign[] = CAMPAIGN_SEEDS.map((c, i) => ({
     ...c,
-    id: `camp-${c.code}`,
+    id: `camp-${c.code}`, signature: "",
     sender_emails: i < 3 ? ["anup@ecomatrix.example"] : [],
     daily_limit: 20,
     instantly_campaign_id: i < 3 ? `demo-instantly-${c.code}` : null,
@@ -62,7 +62,7 @@ export function demoData() {
       search_id: null,
       bucket: 3,
       owner_id: null,
-      notes: "",
+      notes: "", follow_up_at: null, follow_up_note: "",
       custom: {},
       created_at: ago(200 - i * 5),
       updated_at: ago(20),

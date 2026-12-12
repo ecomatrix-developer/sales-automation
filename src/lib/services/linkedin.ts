@@ -32,10 +32,13 @@ export interface NextAction {
   messageIndex: number;
 }
 
+/** The choice made when the lead was started wins; otherwise the setting in Settings decides. */
+export const sendsNote = (lead: Lead, s: Settings) => (lead.custom?.linkedin_note ? lead.custom.linkedin_note === "yes" : s.linkedin_send_note);
+
 /** step 0 = invite; step n = nth message after acceptance. */
 export function nextAction(e: Enrollment, lead: Lead, campaigns: Campaign[], s: Settings): NextAction {
   const vars = mergeVars(lead, serviceFor(lead, campaigns), s);
-  if (e.step === 0) return { type: "invite", text: s.linkedin_send_note ? render(s.linkedin_sequence.note, vars).slice(0, 300) : "", messageIndex: -1 };
+  if (e.step === 0) return { type: "invite", text: sendsNote(lead, s) ? render(s.linkedin_sequence.note, vars).slice(0, 300) : "", messageIndex: -1 };
   if (e.connection_status !== "accepted") return { type: "wait", text: "", messageIndex: -1 };
   const msg = s.linkedin_sequence.messages[e.step - 1];
   return msg ? { type: "message", text: render(msg.body, vars), messageIndex: e.step - 1 } : { type: "done", text: "", messageIndex: -1 };

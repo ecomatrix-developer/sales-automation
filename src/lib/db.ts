@@ -57,7 +57,9 @@ function supabaseDb(client: SupabaseClient): Db {
       const page = async (from: number, withCount: boolean) => {
         let q = filter(client.from(table).select("*", withCount ? { count: "exact" } : undefined), where as Record<string, unknown>);
         if (opts?.orderBy) q = q.order(opts.orderBy, { ascending: !opts.desc });
-        q = q.order("id").range(from, Math.min(from + 999, max - 1));
+        // A stable tie-break so pages never overlap. The roles table is keyed by "key" and has no id.
+        if (table !== "roles") q = q.order("id");
+        q = q.range(from, Math.min(from + 999, max - 1));
         const { data, error, count } = await q;
         fail(error);
         return { rows: (data ?? []) as unknown[], count: count ?? 0 };

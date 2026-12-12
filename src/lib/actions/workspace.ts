@@ -24,7 +24,7 @@ export async function saveCampaign(id: string, patch: Partial<Campaign>) {
     const user = await requirePermission("campaigns.manage");
     const current = await db().get("campaigns", { id });
     if (!current) throw new Error("Campaign not found.");
-    const keys = ["name", "tracking_name", "audience", "service", "one_liner", "default_hook", "sector_default", "code_default", "subjects", "steps", "proof_line", "sender_emails", "daily_limit"] as const;
+    const keys = ["name", "tracking_name", "audience", "service", "one_liner", "default_hook", "sector_default", "code_default", "subjects", "steps", "proof_line", "signature", "sender_emails", "daily_limit"] as const;
     const clean: Record<string, unknown> = {};
     for (const k of keys) if (patch[k] !== undefined) clean[k] = patch[k];
     // The tracking name is locked once approved, to keep reports clean.
@@ -173,9 +173,12 @@ export async function updateSettings(patch: Partial<Settings>) {
     if (next.linkedin_gap_min < 5 || next.linkedin_gap_min > next.linkedin_gap_max) throw new Error("The gap between LinkedIn actions must be at least 5 minutes, with minimum below maximum.");
     if (next.window_start >= next.window_end) throw new Error("The sending window must open before it closes.");
     if (next.email_daily_limit < 1 || next.email_daily_limit > 100) throw new Error("Email daily limit must be between 1 and 100.");
+    if (next.nurture_days < 1 || next.nurture_days > 365) throw new Error("Come back to “not now” replies after 1 to 365 days.");
+    if (next.email_after_linkedin_days < 0 || next.email_after_linkedin_days > 30) throw new Error("The wait after a LinkedIn invite must be 0 to 30 days.");
     const { sending_paused: _ignored, ...rest } = patch;
     await saveSettings(rest);
     await log(user.name, "settings.saved", "workspace", null, Object.keys(rest).join(", "));
+    if ("email_daily_limit" in rest && rest.email_daily_limit !== previous.email_daily_limit) await log(user.name, "limit.changed", "workspace", null, `Daily email limit ${previous.email_daily_limit} to ${rest.email_daily_limit}`);
     const affectsEmail = ["window_start", "window_end", "send_days", "timezone", "email_daily_limit", "owner_name"] as const;
     const changed = affectsEmail.some((k) => k in rest && JSON.stringify(rest[k]) !== JSON.stringify(previous[k]));
     const failed = changed ? await resyncCampaigns(user.name) : [];

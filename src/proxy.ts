@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const PROTECTED = ["/guide", "/dashboard", "/lead-generator", "/icp", "/linkedin-sequence", "/leads", "/generated", "/automation", "/inbox", "/campaigns", "/reply-agent", "/accounts", "/settings"];
+const PROTECTED = ["/guide", "/dashboard", "/lead-generator", "/icp", "/linkedin-sequence", "/leads", "/generated", "/automation", "/inbox", "/campaigns", "/reply-agent", "/accounts", "/settings", "/team", "/reports", "/tasks"];
 
 export async function proxy(request: NextRequest) {
   const url = process.env.SUPABASE_URL;

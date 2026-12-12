@@ -25,7 +25,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const inbound = open ? (await db().list("messages", { lead_id: draft.lead_id, channel: draft.channel, direction: "inbound" }, { orderBy: "created_at", desc: true, limit: 1 }))[0] : null;
 
   return (
-    <main className="grid min-h-screen place-items-center p-4">
+    <main className="grid min-h-dvh place-items-center p-4">
       <div className="glass-strong w-full max-w-xl p-6">
         <Image src="/brand/logo.png" alt="Ecomatrix Engineering" width={182} height={34} priority />
         {!open || !lead ? (

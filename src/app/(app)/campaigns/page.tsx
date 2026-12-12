@@ -14,7 +14,7 @@ export default async function Page() {
     <>
       <PageHeader title="Email campaigns" description="Each campaign has its own audience, emails and sequence. Everything is managed here and sent through Instantly.">
         <Link className="btn-ghost" href="/linkedin-sequence">LinkedIn messages</Link>
-        {can(user.role, "campaigns.manage") && <NewCampaign />}
+        {can(user, "campaigns.manage") && <NewCampaign />}
       </PageHeader>
       {!campaigns.length && <div className="glass"><Empty title="No campaigns yet">Press New campaign, write your emails, then Approve and sync to create it in Instantly.</Empty></div>}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">

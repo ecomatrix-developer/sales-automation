@@ -24,7 +24,7 @@ export default async function Page() {
   return (
     <>
       <PageHeader title="Ideal customer" description="Who is worth contacting. Searches and scoring follow these rules." />
-      <IcpEditor initial={icp} canEdit={can(user.role, "settings.manage")} />
+      <IcpEditor initial={icp} canEdit={can(user, "settings.manage")} />
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
         <section className="glass overflow-x-auto p-4 lg:col-span-2">
           <h2 className="mb-2 font-semibold">Which sources work</h2>

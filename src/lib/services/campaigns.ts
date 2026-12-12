@@ -9,7 +9,7 @@ import type { Campaign, Settings } from "../types";
 /** Our merge fields → Instantly variables. Per-lead values travel as custom variables. */
 function toInstantly(text: string, s: Settings, campaign: Campaign) {
   return text
-    .replace(/\{\{sender_signature\}\}/g, s.owner_name)
+    .replace(/\{\{sender_signature\}\}/g, campaign.signature || s.owner_name)
     .replace(/\{\{first_name\}\}/g, "{{firstName}}")
     .replace(/\{\{company\}\}/g, "{{companyName}}")
     .replace(/\{\{service\}\}/g, campaign.service)
@@ -21,6 +21,7 @@ function toInstantly(text: string, s: Settings, campaign: Campaign) {
 
 export function campaignChecks(c: Campaign, s: Settings): string[] {
   const issues: string[] = [];
+  if (!/^[A-Za-z0-9]{1,8}_[A-Za-z0-9]+_[A-Za-z0-9-]+_v\d+$/.test(c.tracking_name)) issues.push("Name the campaign like ServiceID_Audience_Region_Version, for example EM_Consultants_CA-US_v1.");
   if (!c.steps.length) issues.push("Add at least one email step.");
   if (!c.subjects.filter(Boolean).length) issues.push("Add a subject line for email 1.");
   if (!c.sender_emails.length) issues.push("Choose at least one sending mailbox.");

@@ -70,7 +70,7 @@ export function Assistant() {
     );
 
   return (
-    <section aria-label="Help assistant" className="glass-strong fixed right-4 bottom-4 z-[55] flex h-[min(560px,calc(100vh-2rem))] w-[min(400px,calc(100vw-2rem))] flex-col overflow-hidden !bg-white/95">
+    <section aria-label="Help assistant" className="glass-strong fixed right-4 bottom-4 z-[55] flex h-[min(560px,calc(100dvh-2rem))] w-[min(400px,calc(100vw-2rem))] flex-col overflow-hidden !bg-white/95">
       <header className="flex items-center gap-2 border-b border-brand-100 px-4 py-3">
         <Bot size={18} className="text-brand-600" />
         <h2 className="mr-auto text-sm font-semibold">Help assistant</h2>

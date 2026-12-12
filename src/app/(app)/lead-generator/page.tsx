@@ -14,7 +14,7 @@ export const maxDuration = 60;
 export default async function Page({ searchParams }: { searchParams: Promise<{ run?: string; new?: string }> }) {
   const user = await requireUser();
   const params = await searchParams;
-  if (!can(user.role, "leads.bulk"))
+  if (!can(user, "leads.bulk"))
     return (
       <>
         <PageHeader title="Lead generator" />

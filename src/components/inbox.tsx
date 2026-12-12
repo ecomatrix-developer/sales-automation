@@ -25,7 +25,7 @@ export function ApprovalQueue({ items, initial, canSend }: { items: InboxItem[];
 
   return (
     <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
-      <ul className="glass max-h-[calc(100vh-13rem)] divide-y divide-brand-100/70 overflow-y-auto">
+      <ul className="glass max-h-72 lg:max-h-[calc(100dvh-13rem)] divide-y divide-brand-100/70 overflow-y-auto">
         {items.map((i) => {
           const last = [...i.messages].reverse().find((m) => m.direction === "inbound");
           return (

@@ -4,9 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { Field, Modal, Spinner, useAction, useConfirm } from "./client";
 import { DraftEditor, Thread } from "./draft-editor";
+import { DatePicker } from "./date-picker";
+import { Select } from "./select";
 import { Badge, StageBadge, scoreTone } from "./ui";
 import { Linkedin, Mail } from "./icons";
-import { deleteLeads, doNotContact, getLeadDetail, removeFromBoard, researchLeads, updateLead } from "@/lib/actions/leads";
+import { deleteLeads, doNotContact, getLeadDetail, logLeadActivity, removeFromBoard, researchLeads, setFollowUp, updateLead } from "@/lib/actions/leads";
 import type { Channel } from "@/lib/types";
 
 type Detail = NonNullable<Awaited<ReturnType<typeof getLeadDetail>>>;
@@ -136,6 +138,32 @@ export function LeadDrawer({ leadId, initialTab = "details", onClose }: { leadId
           )}
 
           {tab === "activity" && (
+            <>
+            {lead.follow_up_at && (
+              <p className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-gold-400/70 bg-gold-100/60 p-3 text-sm">
+                <b>Follow up {lead.follow_up_at.slice(0, 10)}</b><span className="text-muted">{lead.follow_up_note}</span>
+                {detail.canEdit && <span className="ml-auto flex gap-1.5">
+                  <button className="btn-ghost btn-sm" disabled={pending} onClick={() => run(() => setFollowUp(lead.id, "done"), reload)}>Done</button>
+                  <button className="btn-ghost btn-sm" disabled={pending} onClick={() => run(() => setFollowUp(lead.id, { snoozeDays: 7 }), reload)}>Snooze a week</button>
+                </span>}
+              </p>
+            )}
+            {detail.canEdit && (
+              <form className="mb-4 space-y-2 rounded-xl border border-brand-100 bg-white/60 p-3" onSubmit={(ev) => {
+                ev.preventDefault();
+                const el = ev.currentTarget;
+                const f = Object.fromEntries(new FormData(el)) as { type: "call" | "meeting" | "email" | "note"; text: string; followUp?: string };
+                run(() => logLeadActivity(lead.id, { type: f.type, text: f.text, followUp: f.followUp || undefined }), () => { el.reset(); reload(); });
+              }}>
+                <p className="text-sm font-semibold">Log something you did</p>
+                <div className="grid gap-2 sm:grid-cols-[140px_1fr_160px]">
+                  <Select name="type" aria-label="What happened"><option value="call">Call</option><option value="meeting">Meeting</option><option value="email">Email by hand</option><option value="note">Note</option></Select>
+                  <input className="input" name="text" required placeholder="What was said or agreed" />
+                  <DatePicker name="followUp" aria-label="Follow-up date" placeholder="Follow up on…" />
+                </div>
+                <button className="btn-primary btn-sm" disabled={pending}>Save</button>
+              </form>
+            )}
             <ul className="space-y-2 text-sm">
               {detail.activity.length === 0 && <li className="text-muted">Nothing logged yet.</li>}
               {detail.activity.map((a) => (
@@ -145,6 +173,7 @@ export function LeadDrawer({ leadId, initialTab = "details", onClose }: { leadId
                 </li>
               ))}
             </ul>
+            </>
           )}
         </>
       )}

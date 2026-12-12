@@ -50,7 +50,7 @@ export default async function Page({ params }: { params: Promise<{ code: string 
         settings={settings}
         sample={sample}
         issues={campaignChecks(campaign, settings)}
-        canEdit={can(user.role, "campaigns.manage")}
+        canEdit={can(user, "campaigns.manage")}
       />
     </>
   );

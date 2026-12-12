@@ -1,7 +1,18 @@
 import type { IcpConfig, LeadRun, Prospect } from "./leadgen/types";
 
 export type Channel = "email" | "linkedin";
-export type Role = "super_admin" | "manager" | "developer";
+/** The three built-in roles decide what data a person may see. A custom role is based on one of them. */
+export type BaseRole = "super_admin" | "manager" | "developer";
+/** A built-in role name, or the key of a custom role. */
+export type Role = string;
+
+export interface RoleRow {
+  key: string;
+  name: string;
+  base: BaseRole;
+  permissions: string[];
+  created_at: string;
+}
 
 export const STAGES = [
   { id: "ready", label: "Ready for automation", color: "#64748b" },
@@ -74,6 +85,8 @@ export interface Lead {
   bucket: number;
   owner_id: string | null;
   notes: string;
+  follow_up_at: string | null;
+  follow_up_note: string;
   custom: Record<string, string>;
   created_at: string;
   updated_at: string;
@@ -103,6 +116,8 @@ export interface Campaign {
   steps: EmailStep[];
   /** Used as {{proof_line}} in the LinkedIn follow-up. */
   proof_line: string;
+  /** Replaces {{sender_signature}} for this campaign. Empty means the owner's name. */
+  signature: string;
   sender_emails: string[];
   daily_limit: number;
   instantly_campaign_id: string | null;
@@ -245,6 +260,10 @@ export interface Settings {
   signature: string;
   bounce_threshold: number;
   max_per_company_week: number;
+  /** Days before someone who said "not now" comes back as a follow-up. */
+  nurture_days: number;
+  /** Days to wait after a LinkedIn invitation before the same person's email starts. */
+  email_after_linkedin_days: number;
   ai_model: string;
   icp: IcpConfig;
   linkedin_sequence: LinkedinSequence;
@@ -253,6 +272,7 @@ export interface Settings {
 
 export interface Tables {
   profiles: Profile;
+  roles: RoleRow;
   settings: { id: string; data: Partial<Settings> };
   campaigns: Campaign;
   accounts: Account;

@@ -8,7 +8,8 @@ import type { Channel } from "../types";
 export async function saveAccount(channel: Channel, external_id: string, name: string, status: string) {
   const hit = await db().get("accounts", { channel, external_id });
   if (hit) {
-    await db().update("accounts", { id: hit.id }, { name: name || hit.name, status });
+    // Coming back online clears the rest period a disconnect imposed, so sending can resume at once.
+    await db().update("accounts", { id: hit.id }, { name: name || hit.name, status, ...(status === "ok" && hit.status !== "ok" ? { next_send_after: null } : {}) });
     return;
   }
   try {
