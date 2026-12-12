@@ -4,6 +4,7 @@ import { can, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { env, integrationStatus, isDemo } from "@/lib/env";
 import { instantly, type InstantlyAccount } from "@/lib/integrations/instantly";
+import { mailboxesWithReplyAccess } from "@/lib/services/mailbox-smtp";
 
 export const metadata = { title: "Accounts" };
 
@@ -26,6 +27,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ c
   const accounts = await db().list("accounts", { channel }, { orderBy: "name" });
   const status = integrationStatus();
   const manage = can(user.role, "integrations.manage");
+  const replyReady = channel === "email" && !isDemo ? await mailboxesWithReplyAccess().catch(() => []) : [];
   // Warmup and daily limit change inside Instantly, so they are read live.
   let live: InstantlyAccount[] = [];
   let liveError = "";
@@ -58,7 +60,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ c
               <p className="mb-3 truncate text-sm text-muted">{a.external_id}</p>
               {channel === "linkedin" && <p className="mb-3 text-sm">Today: <b>{a.invites_today}</b> of {a.daily_cap ?? "–"} invites, <b>{a.messages_today}</b> messages</p>}
               {box && <p className="mb-2 text-sm">Warmup: <b>{warming ? "running" : "off"}</b>{box.stat_warmup_score != null && <>, health score <b>{box.stat_warmup_score}</b></>}</p>}
-              {manage && (channel === "linkedin" ? <LinkedinControls account={a} /> : <MailboxControls account={a} warming={warming} limit={box?.daily_limit ?? null} />)}
+              {manage && (channel === "linkedin" ? <LinkedinControls account={a} /> : <MailboxControls account={a} warming={warming} limit={box?.daily_limit ?? null} canReply={replyReady.includes(a.external_id.toLowerCase())} />)}
             </div>
           );
         })}

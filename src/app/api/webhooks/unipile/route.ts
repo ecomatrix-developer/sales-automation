@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { after, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { log } from "@/lib/core";
+import { getSettings, log } from "@/lib/core";
 import { unipile, type UnipileAccount, type UnipileMessage, type UnipileUser } from "@/lib/integrations/unipile";
 import { alert, recordEvent, secretMatches } from "@/lib/services/events";
 import { linkedinStatus, saveAccount } from "@/lib/services/accounts";
@@ -38,20 +38,24 @@ async function handle(ev: UnipileEvent) {
   }
   const m = ev.payload;
   if (ev.type !== "message.new" || !m?.id || !m.chat_id || !m.sender_id || !m.text || m.is_event || m.is_deleted) return;
-  // Only people this tool is contacting. Anyone else's message is ignored without looking anything up.
   const known = await db().get("enrollments", { channel: "linkedin", chat_id: m.chat_id });
   const publicIdentifier = m.sender?.public_identifier?.toLowerCase() ?? null;
   const lead = known
     ? await db().get("leads", { id: known.lead_id })
     : m.is_sender ? null
     : ((await db().get("leads", { provider_id: m.sender_id })) ?? (publicIdentifier ? await db().get("leads", { public_identifier: publicIdentifier }) : null));
-  if (!lead || !(await db().get("enrollments", { lead_id: lead.id, channel: "linkedin" }))) return;
 
-  if (m.is_sender) {
-    await recordOwnMessage(lead.id, { id: m.id, chatId: m.chat_id, accountRef: ev.account_id, text: m.text });
-    return;
+  if (lead && (await db().get("enrollments", { lead_id: lead.id, channel: "linkedin" }))) {
+    if (m.is_sender) {
+      await recordOwnMessage(lead.id, { id: m.id, chatId: m.chat_id, accountRef: ev.account_id, text: m.text });
+      return;
+    }
+  } else {
+    // Someone we never contacted wrote to us. They get a drafted answer only if the owner turned that on,
+    // and only for a one-to-one chat. Our own messages to others are never read.
+    if (m.is_sender || !(await getSettings()).draft_for_inbound) return;
   }
-  // A chat we have not seen yet could be a group, which is not a reply to us.
+  // A chat we have not seen yet could be a group, which is not a message to us.
   if (!known && !(await unipile.getChat(ev.account_id, m.chat_id)).is_1to1) return;
 
   await ingestInbound({

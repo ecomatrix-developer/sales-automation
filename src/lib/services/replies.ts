@@ -11,6 +11,7 @@ import { upsertLeads } from "./leads";
 import { emailHtml } from "../merge";
 import { markDoNotContact, stopSequences } from "./automation";
 import { recordSent } from "./linkedin";
+import { sendFromMailbox } from "./mailbox-smtp";
 import { LABELS, type Channel, type Draft, type Lead, type Message, type Stage } from "../types";
 
 const hash = (t: string) => createHash("sha256").update(t).digest("hex");
@@ -215,13 +216,26 @@ export async function sendDraft(id: string, by: string) {
     if (!isDemo) {
       if (draft.channel === "email") {
         if (!inbound?.external_id || !inbound.account_ref) throw new Error("Missing the original email to reply to.");
-        const sent = await instantly.reply({
-          reply_to_uuid: inbound.external_id,
-          eaccount: inbound.account_ref,
-          subject: draft.subject,
-          body: { text: draft.body, html: emailHtml(draft.body) },
-        });
-        externalId = sent.id ?? null;
+        const viaMailbox = async () => {
+          if (!lead.email) throw new Error("This person has no email address.");
+          return sendFromMailbox({ from: inbound.account_ref!, to: lead.email, subject: draft.subject, text: draft.body, html: emailHtml(draft.body) });
+        };
+        // Instantly answers only its own campaigns. Anyone who wrote in on their own is answered from the mailbox.
+        const enrolled = await db().get("enrollments", { lead_id: lead.id, channel: "email" });
+        if (!enrolled?.campaign_id) externalId = await viaMailbox();
+        else {
+          try {
+            externalId = (await instantly.reply({
+              reply_to_uuid: inbound.external_id,
+              eaccount: inbound.account_ref,
+              subject: draft.subject,
+              body: { text: draft.body, html: emailHtml(draft.body) },
+            })).id ?? null;
+          } catch (e) {
+            if (!/not part of an Instantly campaign/i.test((e as Error).message)) throw e;
+            externalId = await viaMailbox();
+          }
+        }
       } else {
         const e = await db().get("enrollments", { lead_id: lead.id, channel: "linkedin" });
         const chat = inbound?.thread_ref ?? e?.chat_id;

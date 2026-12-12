@@ -5,7 +5,7 @@ import { Link2, Mail, MailPlus, RefreshCw, Webhook } from "lucide-react";
 import { ActionButton, Field, Modal, Spinner, ToastContext, useAction } from "./client";
 import { Select } from "./select";
 import {
-  addMailbox, checkMailboxSignIn, connectLinkedin, disconnectLinkedin, mailboxAction, refreshAccounts,
+  addMailbox, allowMailboxReplies, checkMailboxSignIn, connectLinkedin, disconnectLinkedin, mailboxAction, refreshAccounts,
   registerWebhooks, setMailboxLimit, startMailboxSignIn, toggleAccount, type MailboxForm,
 } from "@/lib/actions/accounts";
 import type { Account, Channel } from "@/lib/types";
@@ -107,7 +107,7 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
           <Field label="First name"><input className="input" required value={form.first_name} onChange={(e) => set({ first_name: e.target.value })} /></Field>
           <Field label="Last name"><input className="input" required value={form.last_name} onChange={(e) => set({ last_name: e.target.value })} /></Field>
           <Field label="Email address"><input className="input" type="email" required value={form.email} onChange={(e) => set({ email: e.target.value })} /></Field>
-          <Field label={form.provider_code === 2 ? "App password" : "Password"} hint={form.provider_code === 2 ? "16 letters from Google, not your login password. Passed to Instantly, never stored here." : "If your provider offers app passwords, use one. Passed to Instantly, never stored here."}>
+          <Field label={form.provider_code === 2 ? "App password" : "Password"} hint={form.provider_code === 2 ? "16 letters from Google, not your login password. Sent to Instantly; an encrypted copy lets this tool answer people who write in." : "If your provider offers app passwords, use one. Sent to Instantly; an encrypted copy lets this tool answer people who write in."}>
             {/* "new-password" stops the browser filling in a saved login password. */}
             <input className="input" type="password" required autoComplete="new-password" value={form.password} onChange={(e) => set({ password: e.target.value })}
               {...(form.provider_code === 2 && { pattern: "\\s*([A-Za-z]\\s*){16}", title: "An app password is 16 letters. Your normal password will not work.", placeholder: "abcd efgh ijkl mnop" })} />
@@ -128,8 +128,9 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function MailboxControls({ account, warming, limit }: { account: Account; warming: boolean; limit: number | null }) {
+export function MailboxControls({ account, warming, limit, canReply }: { account: Account; warming: boolean; limit: number | null; canReply: boolean }) {
   const [value, setValue] = useState(limit ?? 20);
+  const [setup, setSetup] = useState(false);
   const { run, pending } = useAction();
   return (
     <div className="space-y-2">
@@ -138,12 +139,72 @@ export function MailboxControls({ account, warming, limit }: { account: Account;
         <input id={`limit-${account.id}`} className="input !w-20" type="number" min={1} max={100} value={value} onChange={(e) => setValue(Number(e.target.value))} />
         <button className="btn btn-sm text-brand-700" disabled={pending || value === limit}>Save</button>
       </form>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span>Answering people who write in: <b className={canReply ? "text-emerald-700" : "text-amber-700"}>{canReply ? "ready" : "not set up"}</b></span>
+        <button type="button" className="btn-ghost btn-sm" onClick={() => setSetup(true)}>{canReply ? "Change app password" : "Set up replies"}</button>
+      </div>
+      {setup && <ReplySetup account={account} onClose={() => setSetup(false)} />}
       <div className="flex flex-wrap gap-2">
         <ActionButton className="btn-ghost btn-sm" action={() => mailboxAction(account.id, warming ? "warmupOff" : "warmupOn")}>{warming ? "Stop warmup" : "Start warmup"}</ActionButton>
         <ActionButton className="btn-ghost btn-sm" action={() => mailboxAction(account.id, account.status === "paused" ? "resume" : "pause")}>{account.status === "paused" ? "Resume" : "Pause"}</ActionButton>
         <ActionButton className="btn btn-sm text-red-600" confirm={`Remove ${account.external_id} from Instantly?`} action={() => mailboxAction(account.id, "remove")}>Remove</ActionButton>
       </div>
     </div>
+  );
+}
+
+const REPLY_SERVERS = {
+  google: { host: "smtp.gmail.com", port: 465 },
+  microsoft: { host: "smtp.office365.com", port: 587 },
+  other: { host: "", port: 465 },
+};
+
+/** Instantly can only answer its own campaigns, so everyone else is answered from the mailbox itself. */
+function ReplySetup({ account, onClose }: { account: Account; onClose: () => void }) {
+  const [kind, setKind] = useState<keyof typeof REPLY_SERVERS>(/@(outlook|hotmail|live)\./i.test(account.external_id) ? "microsoft" : "google");
+  const [server, setServer] = useState(REPLY_SERVERS[kind]);
+  const [pass, setPass] = useState("");
+  const { run, pending } = useAction();
+  const pick = (k: keyof typeof REPLY_SERVERS) => { setKind(k); setServer(REPLY_SERVERS[k]); };
+  return (
+    <Modal title={`Let ${account.external_id} answer people who write in`} onClose={onClose}>
+      <p className="text-sm text-muted">Campaign replies go through Instantly. When someone emails this address on their own, Instantly cannot answer, so this tool answers from the mailbox itself. It needs an <b className="text-ink">app password</b> for that. This works even if the mailbox was connected with Sign in with Google or Microsoft.</p>
+      <Field label="Mail provider">
+        <Select className="input" value={kind} onChange={(e) => pick(e.target.value as keyof typeof REPLY_SERVERS)}>
+          <option value="google">Gmail / Google Workspace</option>
+          <option value="microsoft">Outlook / Microsoft 365</option>
+          <option value="other">Other (SMTP)</option>
+        </Select>
+      </Field>
+      {kind === "google" && (
+        <ol className="mt-3 list-decimal space-y-1 rounded-xl border border-amber-200 bg-amber-50/80 p-3 pl-8 text-sm text-amber-900">
+          <li>Sign in to <b>{account.external_id}</b> in your browser, then turn on <a className="font-semibold underline" href="https://myaccount.google.com/signinoptions/two-step-verification" target="_blank" rel="noreferrer">2-Step Verification</a> (once).</li>
+          <li>Open <a className="font-semibold underline" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">App passwords</a> on that same account.</li>
+          <li>Type a name such as <b>Outreach replies</b> and press <b>Create</b>.</li>
+          <li>Copy the 16 letters Google shows and paste them below.</li>
+          <li className="list-none text-xs">No App passwords page? On a company account your admin has turned it off. Ask them to allow it, or answer those emails by hand in Instantly.</li>
+        </ol>
+      )}
+      {kind === "microsoft" && (
+        <ol className="mt-3 list-decimal space-y-1 rounded-xl border border-amber-200 bg-amber-50/80 p-3 pl-8 text-sm text-amber-900">
+          <li>Open <a className="font-semibold underline" href="https://account.microsoft.com/security" target="_blank" rel="noreferrer">Security settings</a> on that account and turn on two-step verification.</li>
+          <li>Create an <b>app password</b> there and paste it below.</li>
+          <li className="list-none text-xs">Microsoft 365 work accounts may need your admin to allow SMTP sign-in.</li>
+        </ol>
+      )}
+      <form className="mt-3 space-y-3" onSubmit={(e) => { e.preventDefault(); run(() => allowMailboxReplies(account.id, pass, server.host, server.port), onClose); }}>
+        <Field label="App password" hint="Checked with the mail server before saving. Stored encrypted, and used only when you press Send on a reply.">
+          <input className="input" type="password" required autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder="abcd efgh ijkl mnop" />
+        </Field>
+        {kind === "other" && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="SMTP server"><input className="input" required value={server.host} onChange={(e) => setServer({ ...server, host: e.target.value })} /></Field>
+            <Field label="SMTP port"><input className="input" type="number" required value={server.port} onChange={(e) => setServer({ ...server, port: Number(e.target.value) })} /></Field>
+          </div>
+        )}
+        <button className="btn-primary" disabled={pending || !pass.trim()}>{pending && <Spinner />} Save and check</button>
+      </form>
+    </Modal>
   );
 }
 

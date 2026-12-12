@@ -8,6 +8,7 @@ import { log } from "../core";
 import { instantly, type NewMailbox } from "../integrations/instantly";
 import { unipile, UnipileError } from "../integrations/unipile";
 import { saveAccount, syncAccounts } from "../services/accounts";
+import { forgetMailboxSmtp, saveMailboxSmtp } from "../services/mailbox-smtp";
 import type { Account, Channel } from "../types";
 
 const live = async () => {
@@ -88,7 +89,7 @@ export async function checkMailboxSignIn(session: string) {
 
 export type MailboxForm = Pick<NewMailbox, "email" | "first_name" | "last_name" | "provider_code" | "imap_host" | "imap_port" | "smtp_host" | "smtp_port" | "daily_limit"> & { password: string };
 
-/** The password goes straight to Instantly and is never stored by this app. */
+/** The password goes to Instantly, and an encrypted copy is kept to answer people who write in on their own. */
 export async function addMailbox({ password, ...input }: MailboxForm) {
   return run(async () => {
     const user = await live();
@@ -97,6 +98,8 @@ export async function addMailbox({ password, ...input }: MailboxForm) {
     const secret = password.replace(/^(\w{4}) (\w{4}) (\w{4}) (\w{4})$/, "$1$2$3$4");
     await instantly.addAccount({ ...input, email, imap_username: email, imap_password: secret, smtp_username: email, smtp_password: secret });
     await saveAccount("email", email, `${input.first_name} ${input.last_name}`.trim(), "ok");
+    // Kept (encrypted) so people who write to this mailbox on their own can be answered from it.
+    await saveMailboxSmtp(email, secret, input.smtp_host, input.smtp_port).catch(() => undefined);
     await log(user.name, "account.connected", "account", null, email);
     return `${email} connected. Turn warmup on and let it run before sending.`;
   });
@@ -111,10 +114,23 @@ export async function mailboxAction(id: string, action: "pause" | "resume" | "wa
       await db().update("accounts", { id }, { status: action === "pause" ? "paused" : "ok" });
     } else if (action === "remove") {
       await instantly.removeAccount(a.external_id);
+      await forgetMailboxSmtp(a.external_id);
       await db().remove("accounts", { id });
     } else await instantly.warmup(a.external_id, action === "warmupOn");
     await log(user.name, `mailbox.${action}`, "account", id, a.external_id);
     return { pause: "Mailbox paused.", resume: "Mailbox resumed.", warmupOn: "Warmup is starting.", warmupOff: "Warmup is stopping.", remove: "Mailbox removed from Instantly." }[action];
+  });
+}
+
+export async function allowMailboxReplies(id: string, password: string, host = "smtp.gmail.com", port = 465) {
+  return run(async () => {
+    const user = await live();
+    const a = await account(id);
+    if (!password.trim()) throw new Error("Paste the app password.");
+    if (!host.trim() || !(port > 0)) throw new Error("Enter the mail server and port.");
+    await saveMailboxSmtp(a.external_id, password, host.trim(), Math.round(port));
+    await log(user.name, "mailbox.replies_allowed", "account", id, a.external_id);
+    return "Done. Replies to people who write in on their own will now send from this mailbox.";
   });
 }
 
