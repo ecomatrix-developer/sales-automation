@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createServerClient } from "@supabase/ssr";
@@ -31,7 +32,8 @@ export async function supabaseServer() {
   });
 }
 
-export async function currentUser(): Promise<SessionUser | null> {
+/** Cached for the length of one request: the layout and the page both ask, and each ask is a network call. */
+export const currentUser = cache(async (): Promise<SessionUser | null> => {
   if (isDemo) return { id: "00000000-0000-0000-0000-000000000000", email: "demo@ecomatrix.example", name: "Demo user", role: "super_admin" };
   if (!env.supabaseUrl) return null;
   const { data } = await (await supabaseServer()).auth.getUser();
@@ -39,7 +41,7 @@ export async function currentUser(): Promise<SessionUser | null> {
   const profile = await db().get("profiles", { id: data.user.id });
   if (!profile?.active) return null;
   return { id: profile.id, email: profile.email, name: profile.full_name || profile.email, role: profile.role };
-}
+});
 
 export async function requireUser(): Promise<SessionUser> {
   const user = await currentUser();

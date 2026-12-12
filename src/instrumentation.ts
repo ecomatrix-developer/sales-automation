@@ -14,7 +14,7 @@ export function register() {
   state.__scheduler = true;
 
   // Same timings as supabase/cron.sql, in minutes.
-  const jobs = { leadgen: 1, linkedin: 5, sync: 10, guardrails: 24 * 60 };
+  const jobs = { leadgen: 1, inbox: 1, linkedin: 5, sync: 5, guardrails: 24 * 60 };
   const busy = new Set<string>();
   const run = async (job: string) => {
     if (busy.has(job)) return;

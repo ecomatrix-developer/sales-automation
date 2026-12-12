@@ -1,3 +1,4 @@
+import { ensurePublicUrl } from "@/lib/core";
 import { AccountActions, LinkedinControls, MailboxControls } from "@/components/accounts";
 import { Badge, ChannelSwitch, Empty, PageHeader, parseChannel } from "@/components/ui";
 import { can, requireUser } from "@/lib/auth";
@@ -22,6 +23,7 @@ const SERVICES = [
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ channel?: string; connected?: string; error?: string }> }) {
   const user = await requireUser();
+  await ensurePublicUrl();
   const query = await searchParams;
   const channel = parseChannel(query.channel);
   const accounts = await db().list("accounts", { channel }, { orderBy: "name" });

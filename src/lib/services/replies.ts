@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { db, UniqueViolation } from "../db";
 import { env, isDemo } from "../env";
-import { getSettings, log, now, suppress, suppressionReason } from "../core";
+import { ensurePublicUrl, getSettings, log, now, suppress, suppressionReason } from "../core";
 import { draftReply, type AgentReply } from "../integrations/ai";
 import { instantly } from "../integrations/instantly";
 import { unipile } from "../integrations/unipile";
@@ -147,6 +147,7 @@ async function alertOwner(lead: Lead, message: Message, draft: Draft, token: str
   const settings = await getSettings();
   const hot = ["interested", "question", "needs_human"].includes(draft.label);
   if (!settings.owner_email || (!hot && !settings.alert_all_replies) || !mailReady() || isDemo) return;
+  await ensurePublicUrl();
   const url = `${env.appUrl}/approve/${token}`;
   const box = (t: string) => `<div style="white-space:pre-wrap;background:#f5f7fc;border:1px solid #e2e7f3;border-radius:10px;padding:14px;font-size:14px;line-height:1.5">${esc(t)}</div>`;
   const name = `${lead.first_name} ${lead.last_name}`.trim();
@@ -159,8 +160,8 @@ async function alertOwner(lead: Lead, message: Message, draft: Draft, token: str
         `<p style="font-size:14px"><b>${esc(name)}</b> · ${esc(lead.title)} · ${esc(lead.company)}<br>Sentiment: ${draft.sentiment}. ${esc(draft.reasoning)}</p>
          <p style="font-size:12px;color:#6b7390;margin-bottom:6px">Their message</p>${box(message.body)}
          <p style="font-size:12px;color:#6b7390;margin-bottom:6px">Drafted reply (not sent)</p>${box(draft.body || "No draft. Please write the reply in the app.")}
-         <p style="margin-top:18px">${draft.body ? button(`${url}?intent=send`, "Review & send", "#1d7a4f") : ""}${button(`${url}?intent=reject`, "Reject", "#a63d36")}${button(`${env.appUrl}/inbox?draft=${draft.id}`, "Edit in app")}</p>
-         <p style="font-size:12px;color:#6b7390">Nothing is sent until you confirm on the next screen. Links expire in 7 days.</p>`,
+         <p style="margin-top:18px">${draft.body ? button(`${url}?intent=send`, "Send reply", "#1d7a4f") : ""}${button(`${env.appUrl}/inbox?draft=${draft.id}`, "Edit in app")}${button(`${url}?intent=reject`, "Reject", "#a63d36")}</p>
+         <p style="font-size:12px;color:#6b7390">Each button opens this reply with one tap to confirm. Nothing is sent until you tap it. Links expire in 7 days.</p>`,
       ),
     );
   } catch (e) {

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { env, integrationStatus } from "@/lib/env";
+import { rememberPublicUrl } from "@/lib/core";
 import { runGuardrails, secretMatches, syncCampaignLeads, syncInbox, syncSentEmails } from "@/lib/services/events";
 import { runLinkedin } from "@/lib/services/linkedin";
 import { stepAllRuns } from "@/lib/leadgen/engine";
@@ -14,8 +15,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ job:
   const { job } = await params;
   try {
     await recordHeartbeat();
+    await rememberPublicUrl(request.headers.get('x-forwarded-host') ?? request.headers.get('host')).catch(() => undefined);
     if (job === "linkedin") return NextResponse.json(await runLinkedin());
     if (job === "leadgen") return NextResponse.json({ stepped: await stepAllRuns() });
+    if (job === "inbox") {
+      if (!integrationStatus().instantly) return NextResponse.json({ skipped: true });
+      return NextResponse.json({ fresh: await syncInbox() });
+    }
     if (job === "guardrails") return NextResponse.json(await runGuardrails());
     if (job === "sync") {
       const status = integrationStatus();

@@ -4,7 +4,7 @@ import { run } from "./run";
 import { requirePermission } from "../auth";
 import { adminClient, db } from "../db";
 import { env, integrationStatus, isDemo } from "../env";
-import { getSettings, log, now, saveSettings } from "../core";
+import { ensurePublicUrl, getSettings, log, now, saveSettings } from "../core";
 import { removeFromInstantly } from "../services/automation";
 import { instantly } from "../integrations/instantly";
 import { button, emailShell, esc, mailReady, sendMail } from "../integrations/mailer";
@@ -220,6 +220,7 @@ export async function inviteMember(email: string, fullName: string, role: Role) 
     const { data, error } = await adminClient().auth.admin.generateLink({ type: "invite", email });
     if (error) throw new Error(error.message);
     await db().insert("profiles", [{ id: data.user.id, email, full_name: fullName, role, active: true, created_at: now() }]);
+    await ensurePublicUrl();
     const link = `${env.appUrl}/auth/confirm?token_hash=${data.properties.hashed_token}&type=invite`;
     await log(user.name, "team.invited", "profile", data.user.id, `${email} as ${role}`);
     if (!mailReady()) return { message: "Invite created. Email is not configured, so copy this link to them.", data: link };

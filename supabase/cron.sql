@@ -8,7 +8,13 @@ select cron.schedule('outreach-linkedin', '*/5 * * * *', $$
     headers := '{"Authorization":"Bearer 477467946a143be1dbb0a9668c82eca01551a502bfe1c54beaf71340d55f0377"}'::jsonb, timeout_milliseconds := 55000);
 $$);
 
-select cron.schedule('outreach-sync', '*/10 * * * *', $$
+-- New mail is checked every minute (the open app also checks every 20 seconds).
+select cron.schedule('outreach-inbox', '* * * * *', $$
+  select net.http_get('https://ecomatrix-sales-automation.vercel.app/api/cron/inbox',
+    headers := '{"Authorization":"Bearer 477467946a143be1dbb0a9668c82eca01551a502bfe1c54beaf71340d55f0377"}'::jsonb, timeout_milliseconds := 55000);
+$$);
+
+select cron.schedule('outreach-sync', '*/5 * * * *', $$
   select net.http_get('https://ecomatrix-sales-automation.vercel.app/api/cron/sync',
     headers := '{"Authorization":"Bearer 477467946a143be1dbb0a9668c82eca01551a502bfe1c54beaf71340d55f0377"}'::jsonb, timeout_milliseconds := 55000);
 $$);

@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { supabaseServer } from "../auth";
 import { adminClient } from "../db";
 import { env, isDemo } from "../env";
+import { ensurePublicUrl } from "../core";
 import { button, emailShell, mailReady, sendMail } from "../integrations/mailer";
 import type { Result } from "./result";
 
@@ -35,6 +36,7 @@ export async function requestReset(_: Result | null, form: FormData): Promise<Re
   }
   const { data } = await adminClient().auth.admin.generateLink({ type: "recovery", email });
   if (data?.properties?.hashed_token) {
+    await ensurePublicUrl();
     const link = `${env.appUrl}/auth/confirm?token_hash=${data.properties.hashed_token}&type=recovery`;
     await sendMail(email, "Reset your password", emailShell("Reset your password", button(link, "Choose a new password")));
   }

@@ -4,7 +4,7 @@ import { TaskList, type Task } from "@/components/tasks";
 import { ChannelSwitch, PageHeader, parseChannel } from "@/components/ui";
 import { can, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { visibleLeads } from "@/lib/queries";
+import { leadsByIds } from "@/lib/queries";
 import { nextAction } from "@/lib/services/linkedin";
 import { boardStatus } from "@/lib/services/readiness";
 import type { Enrollment } from "@/lib/types";
@@ -37,15 +37,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ c
   const channel = parseChannel((await searchParams).channel);
   const status = await boardStatus(channel);
   const settings = status.settings;
-  const leads = new Map((await visibleLeads(user)).map((l) => [l.id, l]));
   const [enrollments, campaigns, drafts, messages] = await Promise.all([
-    db().list("enrollments", {}, { orderBy: "last_activity_at", desc: true }),
+    db().list("enrollments", { channel }, { orderBy: "last_activity_at", desc: true }),
     db().list("campaigns", {}, { orderBy: "code" }),
     db().list("drafts", { status: ["pending", "failed"], channel }),
-    db().list("messages", { channel }, { orderBy: "created_at", desc: true, limit: 2000 }),
+    db().list("messages", { channel, direction: "inbound" }, { orderBy: "created_at", desc: true, limit: 2000 }),
   ]);
+  const leads = new Map((await leadsByIds(user, enrollments.map((e) => e.lead_id))).map((l) => [l.id, l]));
   const byId = new Map(campaigns.map((c) => [c.id, c]));
-  const mine = enrollments.filter((e) => e.channel === channel && leads.has(e.lead_id));
+  const mine = enrollments.filter((e) => leads.has(e.lead_id));
+  const otherCount = await db().count("enrollments", { channel: channel === "email" ? "linkedin" : "email" });
 
   const cards: KanbanCard[] = mine.map((e) => {
     const l = leads.get(e.lead_id)!;
@@ -75,7 +76,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ c
   return (
     <>
       <PageHeader title="Automation" description={channel === "email" ? "Email sequences run inside Instantly. A reply stops the sequence." : `LinkedIn is in ${settings.linkedin_mode} mode. A reply on either channel stops both.`}>
-        <ChannelSwitch channel={channel} path="/automation" counts={{ email: enrollments.filter((e) => e.channel === "email" && leads.has(e.lead_id)).length, linkedin: enrollments.filter((e) => e.channel === "linkedin" && leads.has(e.lead_id)).length }} />
+        <ChannelSwitch channel={channel} path="/automation" counts={{ email: channel === "email" ? mine.length : otherCount, linkedin: channel === "linkedin" ? mine.length : otherCount }} />
       </PageHeader>
       <SendingControls
         channel={channel}

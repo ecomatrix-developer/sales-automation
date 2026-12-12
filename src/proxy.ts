@@ -23,8 +23,9 @@ export async function proxy(request: NextRequest) {
       },
     },
   });
-  const { data } = await supabase.auth.getUser();
-  if (!data.user && isProtected) {
+  // Checks the signed session token without a round trip to Supabase on every click.
+  const { data } = await supabase.auth.getClaims();
+  if (!data?.claims && isProtected) {
     const login = new URL("/login", request.url);
     login.searchParams.set("next", path + request.nextUrl.search);
     return NextResponse.redirect(login);

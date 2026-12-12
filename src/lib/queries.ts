@@ -14,6 +14,12 @@ export function scopeLeads(user: SessionUser, leads: Lead[]): Lead[] {
   }));
 }
 
+/** Only the people a page actually shows, instead of the whole lead table. */
+export async function leadsByIds(user: SessionUser, ids: string[]) {
+  const unique = [...new Set(ids)];
+  return unique.length ? scopeLeads(user, await db().list("leads", { id: unique })) : [];
+}
+
 export async function visibleLeads(user: SessionUser) {
   return scopeLeads(user, await db().list("leads", {}, { orderBy: "created_at", desc: true }));
 }

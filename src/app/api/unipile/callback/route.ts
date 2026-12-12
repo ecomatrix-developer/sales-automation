@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { can, currentUser } from "@/lib/auth";
-import { log } from "@/lib/core";
+import { ensurePublicUrl, log } from "@/lib/core";
 import { env } from "@/lib/env";
 import { unipile } from "@/lib/integrations/unipile";
 import { linkedinStatus, saveAccount } from "@/lib/services/accounts";
 
 /** Where Unipile sends the browser after the hosted LinkedIn sign-in. */
 export async function GET(request: Request) {
+  await ensurePublicUrl();
   const back = (params: string) => NextResponse.redirect(`${env.appUrl}/accounts?channel=linkedin&${params}`);
   const user = await currentUser();
   if (!user || !can(user.role, "integrations.manage")) return NextResponse.redirect(`${env.appUrl}/login`);

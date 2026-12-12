@@ -16,6 +16,8 @@ export interface ListOptions<T extends Table> {
 export interface Db {
   list<T extends Table>(table: T, where?: Where<T>, opts?: ListOptions<T>): Promise<Tables[T][]>;
   get<T extends Table>(table: T, where: Where<T>): Promise<Tables[T] | null>;
+  /** Number of matching rows, without loading them. */
+  count<T extends Table>(table: T, where?: Where<T>): Promise<number>;
   insert<T extends Table>(table: T, rows: Partial<Tables[T]>[]): Promise<Tables[T][]>;
   /** Returns the rows that were changed, which makes it usable as an atomic "claim". */
   update<T extends Table>(table: T, where: Where<T>, patch: Partial<Tables[T]>): Promise<Tables[T][]>;
@@ -51,18 +53,26 @@ function supabaseDb(client: SupabaseClient): Db {
   };
   const one: Db = {
     async list(table, where, opts) {
-      const out: unknown[] = [];
       const max = opts?.limit ?? 20000;
-      for (let from = 0; from < max; from += 1000) {
-        let q = filter(client.from(table).select("*"), where as Record<string, unknown>);
+      const page = async (from: number, withCount: boolean) => {
+        let q = filter(client.from(table).select("*", withCount ? { count: "exact" } : undefined), where as Record<string, unknown>);
         if (opts?.orderBy) q = q.order(opts.orderBy, { ascending: !opts.desc });
         q = q.order("id").range(from, Math.min(from + 999, max - 1));
-        const { data, error } = await q;
+        const { data, error, count } = await q;
         fail(error);
-        out.push(...(data ?? []));
-        if (!data || data.length < 1000) break;
-      }
-      return out as never;
+        return { rows: (data ?? []) as unknown[], count: count ?? 0 };
+      };
+      // The first page says how many rows there are, so the rest can be fetched side by side.
+      const first = await page(0, true);
+      const total = Math.min(first.count, max);
+      if (first.rows.length < 1000 || total <= 1000) return first.rows as never;
+      const rest = await Promise.all(Array.from({ length: Math.ceil((total - 1000) / 1000) }, (_, i) => page(1000 * (i + 1), false)));
+      return [first.rows, ...rest.map((r) => r.rows)].flat() as never;
+    },
+    async count(table, where) {
+      const { count, error } = await filter(client.from(table).select("id", { count: "exact", head: true }), where as Record<string, unknown>);
+      fail(error);
+      return count ?? 0;
     },
     async get(table, where) {
       const { data, error } = await filter(client.from(table).select("*"), where as Record<string, unknown>).limit(1);
@@ -89,6 +99,10 @@ function supabaseDb(client: SupabaseClient): Db {
   return {
     get: one.get,
     insert: one.insert,
+    async count(table, where) {
+      const split = parts(where);
+      return (await Promise.all(split.map((w) => one.count(table, w)))).reduce((a, b) => a + b, 0);
+    },
     async list(table, where, opts) {
       const split = parts(where);
       if (split.length === 1) return one.list(table, where, opts);
@@ -138,6 +152,9 @@ function memoryDb(): Db {
       }
       if (opts?.limit) out = out.slice(0, opts.limit);
       return structuredClone(out) as never;
+    },
+    async count(table, where) {
+      return rows(table).filter((r) => match(r, where as Row)).length;
     },
     async get(table, where) {
       const r = rows(table).find((x) => match(x, where as Row));

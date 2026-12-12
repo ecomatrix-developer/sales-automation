@@ -14,10 +14,10 @@ export function ApprovePanel({ token, draftId, intent, canSend }: { token: strin
   if (done) return <p role="status" className="mt-4 rounded-xl bg-emerald-50 p-3 text-center font-semibold text-emerald-800">{done}</p>;
 
   return (
-    <div className="mt-4 flex flex-wrap gap-2">
-      {canSend && <button className={intent === "send" ? "btn-success" : "btn-ghost"} disabled={pending} onClick={() => decide("send")}>{pending ? <Spinner /> : <Send size={14} />} Send this reply</button>}
-      <button className={intent === "reject" ? "btn bg-red-600 text-white hover:bg-red-700" : "btn-danger"} disabled={pending} onClick={() => decide("reject")}><X size={14} /> Reject</button>
-      <Link className="btn-ghost" href={`/inbox?draft=${draftId}`}>Edit or update with AI</Link>
+    <div className="mt-4 grid gap-2 sm:grid-cols-3">
+      {canSend && <button className={`${intent === "send" ? "btn-success" : "btn-ghost"} justify-center py-3 text-base`} disabled={pending} onClick={() => decide("send")}>{pending ? <Spinner /> : <Send size={16} />} Send reply</button>}
+      <Link className="btn-ghost justify-center py-3 text-base" href={`/inbox?draft=${draftId}`}>Edit in app</Link>
+      <button className={`${intent === "reject" ? "btn bg-red-600 text-white hover:bg-red-700" : "btn-danger"} justify-center py-3 text-base`} disabled={pending} onClick={() => decide("reject")}><X size={16} /> Reject</button>
     </div>
   );
 }

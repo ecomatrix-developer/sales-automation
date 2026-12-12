@@ -4,7 +4,7 @@ import { run } from "./run";
 import { requirePermission } from "../auth";
 import { db } from "../db";
 import { env, integrationStatus, isDemo } from "../env";
-import { log } from "../core";
+import { ensurePublicUrl, log } from "../core";
 import { instantly, type NewMailbox } from "../integrations/instantly";
 import { unipile, UnipileError } from "../integrations/unipile";
 import { saveAccount, syncAccounts } from "../services/accounts";
@@ -43,6 +43,7 @@ export async function toggleAccount(id: string, enabled: boolean) {
 export async function connectLinkedin(accountId?: string) {
   return run<string>(async () => {
     await live();
+    await ensurePublicUrl();
     const existing = accountId ? (await account(accountId)).external_id : undefined;
     const { link } = await unipile.authLink({ redirectUri: `${env.appUrl}/api/unipile/callback`, accountId: existing });
     return { message: "Opening the secure LinkedIn sign-in page.", data: link };
@@ -149,6 +150,7 @@ export async function setMailboxLimit(id: string, limit: number) {
 export async function registerWebhooks() {
   return run(async () => {
     const user = await live();
+    await ensurePublicUrl();
     if (!env.appUrl.startsWith("https://")) throw new Error("Webhooks need a public https address.");
     const done: string[] = [];
     let note = "";

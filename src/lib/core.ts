@@ -1,14 +1,19 @@
 import "server-only";
+import { cache } from "react";
 import { db, UniqueViolation } from "./db";
+import { env, learnPublicUrl } from "./env";
 import { DEFAULT_PROMPT, DEFAULT_SETTINGS } from "./seed-data";
 import type { Lead, Settings } from "./types";
 
 export const now = () => new Date().toISOString();
 
-export async function getSettings(): Promise<Settings> {
+const settingsOnce = cache(async (): Promise<Settings> => {
   const row = await db().get("settings", { id: "main" });
   return { ...DEFAULT_SETTINGS, ...(row?.data ?? {}) };
-}
+});
+
+/** Read once per request (pages, layout and actions all ask), fresh on every new request. */
+export const getSettings = (): Promise<Settings> => settingsOnce().then((s) => ({ ...s }));
 
 export async function saveSettings(patch: Partial<Settings>) {
   const row = await db().get("settings", { id: "main" });
@@ -89,4 +94,32 @@ export function render(template: string, vars: Record<string, string | undefined
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+
+/* ------------------------------------------------------------ Public address */
+
+let loadedAt = 0;
+/**
+ * Emails must link to the live site, never to localhost. The live site saves its own address
+ * whenever it is opened or called; any process (including a local one) reads it back before it writes a link.
+ */
+export async function ensurePublicUrl() {
+  if (env.appUrl.startsWith("https://") && Date.now() - loadedAt < 60_000) return;
+  loadedAt = Date.now();
+  const row = await db().get("settings", { id: "public_url" });
+  const url = String((row?.data as { url?: string } | undefined)?.url ?? "");
+  if (url.startsWith("https://")) learnPublicUrl(url);
+}
+
+/** Called from requests that arrive on the live domain. */
+export async function rememberPublicUrl(host: string | null) {
+  if (!host || /^(localhost|127\.|0\.0\.0\.0|\[)/.test(host) || host.endsWith(".local")) return;
+  const url = `https://${host}`;
+  learnPublicUrl(url);
+  const row = await db().get("settings", { id: "public_url" });
+  if ((row?.data as { url?: string } | undefined)?.url === url) return;
+  const data = { url } as never;
+  if (row) await db().update("settings", { id: "public_url" }, { data });
+  else await db().insert("settings", [{ id: "public_url", data }]);
 }

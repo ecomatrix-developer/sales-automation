@@ -2,7 +2,7 @@ import "server-only";
 import { timingSafeEqual } from "node:crypto";
 import { db, UniqueViolation } from "../db";
 import { env } from "../env";
-import { getSettings, log, now, suppress } from "../core";
+import { ensurePublicUrl, getSettings, log, now, suppress } from "../core";
 import { instantly, type InstantlyEmail } from "../integrations/instantly";
 import { emailShell, esc, mailReady, sendMail } from "../integrations/mailer";
 import { ingestInbound } from "./replies";
@@ -139,8 +139,13 @@ export async function syncSentEmails(address?: string) {
 
 /** Picks up replies and brand-new inbound mail from the Instantly unibox. */
 export async function syncInbox() {
-  const { items } = await instantly.listReceived(50);
-  for (const m of [...(items ?? [])].reverse()) await ingestInstantlyEmail(m);
+  const { items } = await instantly.listReceived(30);
+  const all = items ?? [];
+  // One query tells us which of these we already hold, so a quiet inbox costs almost nothing.
+  const seen = new Set(all.length ? (await db().list("messages", { external_id: all.map((m) => m.id) })).map((m) => m.external_id) : []);
+  const fresh = all.filter((m) => !seen.has(m.id));
+  for (const m of fresh.reverse()) await ingestInstantlyEmail(m);
+  return fresh.length;
 }
 
 /**
@@ -182,6 +187,7 @@ export async function alert(subject: string, text: string) {
   const s = await getSettings();
   await log("system", "alert", "workspace", null, `${subject}: ${text}`);
   if (!mailReady() || !s.owner_email) return;
+  await ensurePublicUrl();
   await sendMail(s.owner_email, subject, emailShell(subject, `<p style="font-size:14px">${esc(text)}</p><p><a href="${env.appUrl}/dashboard">Open the dashboard</a></p>`));
 }
 
