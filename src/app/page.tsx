@@ -33,6 +33,7 @@ export default function Landing() {
         </nav>
       </header>
 
+      <main>
       <section className="grid items-center gap-10 py-16 lg:grid-cols-[1.1fr_1fr] lg:py-24">
         <div>
           <p className="text-xs font-bold tracking-[0.2em] text-gold-700">DIGITAL ENGINEERING. MEASURABLE IMPACT.</p>
@@ -112,6 +113,8 @@ export default function Landing() {
         </div>
       </section>
 
+      </main>
+
       <footer className="flex flex-wrap items-start justify-between gap-6 border-t border-brand-200/70 py-10 text-sm text-muted">
         <div>
           <Image src="/brand/logo.png" alt="Ecomatrix Engineering" width={160} height={30} />
@@ -124,9 +127,9 @@ export default function Landing() {
         </div>
         <div>
           <p className="font-semibold text-ink">Contact</p>
-          <p><a href="mailto:anup@ecomatrix.io" className="underline">anup@ecomatrix.io</a></p>
-          <p><a href="https://ecomatrix.io/" className="underline">ecomatrix.io</a></p>
-          <p><a href="https://www.linkedin.com/company/ecomatrix-engineering-pvt-ltd/" className="underline" target="_blank" rel="noreferrer">LinkedIn</a></p>
+          <p><a href="mailto:anup@ecomatrix.io" className="inline-block py-1 underline">anup@ecomatrix.io</a></p>
+          <p><a href="https://ecomatrix.io/" className="inline-block py-1 underline">ecomatrix.io</a></p>
+          <p><a href="https://www.linkedin.com/company/ecomatrix-engineering-pvt-ltd/" className="inline-block py-1 underline" target="_blank" rel="noreferrer">LinkedIn</a></p>
         </div>
         <p className="w-full text-xs">© 2026 Ecomatrix Engineering Pvt. Ltd.</p>
       </footer>
