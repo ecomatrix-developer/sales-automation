@@ -203,7 +203,8 @@ async function sendDue() {
       }
       // Signed out, blocked, limited or throttled. Whether to stop is the user's setting.
       if (type === "provider/usage_limit_reached" || status === 401 || status === 403 || status === 429 || /restrict|checkpoint/i.test(message)) {
-        if (!s.linkedin_auto_stop) {
+        // A signed-out account cannot recover by waiting, so it is marked disconnected whatever the setting says.
+        if (!s.linkedin_auto_stop && status !== 401) {
           await rest(1);
           await alert("LinkedIn refused an action", `${account.name}: ${message}. It will try again tomorrow. To stop it, untick "Use for sending" on the Accounts page.`);
           continue;
@@ -231,18 +232,18 @@ async function sendDue() {
 
 /**
  * Webhooks cannot reach an app running on your own computer, so an accepted invitation would never be noticed.
- * Each person still waiting is looked at about every 10 minutes, a few per run, and only their own profile is read.
+ * LinkedIn restricts accounts that read many profiles, so each waiting person is looked at twice a day at most, one per run.
  */
 async function checkPendingInvites(accounts: Account[]) {
-  const tenMinutes = new Date(Date.now() - 9 * 60_000).toISOString();
+  const twelveHours = new Date(Date.now() - 12 * 3600_000).toISOString();
   const waiting = (await db().list("enrollments", { channel: "linkedin", state: "active", connection_status: "pending" })).slice(0, 50);
   let looked = 0;
   for (const e of waiting) {
-    if (looked >= 5) break;
+    if (looked >= 1) break;
     const account = accounts.find((a) => a.id === e.account_id) ?? accounts[0];
     const lead = await db().get("leads", { id: e.lead_id });
     if (!account || !lead?.public_identifier || e.last_activity_at > new Date(Date.now() - 5 * 60_000).toISOString()) continue;
-    if ((lead.custom?.li_checked_at ?? "") > tenMinutes) continue;
+    if ((lead.custom?.li_checked_at ?? "") > twelveHours) continue;
     looked++;
     try {
       await db().update("leads", { id: lead.id }, { custom: { ...lead.custom, li_checked_at: now() } });
@@ -250,6 +251,10 @@ async function checkPendingInvites(accounts: Account[]) {
       if (profile.specifics?.network_distance === "FIRST_DEGREE") await markAccepted({ ...e, account_id: account.id });
     } catch (err) {
       await log("system", "linkedin.check_failed", "lead", lead.id, (err as Error).message);
+      if (err instanceof UnipileError && err.status === 401) {
+        await db().update("accounts", { id: account.id }, { status: "disconnected" });
+        await alert("LinkedIn account needs attention", `${account.name} is signed out. Press Reconnect on the Accounts page.`);
+      }
       break;
     }
   }

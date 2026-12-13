@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { can, currentUser } from "@/lib/auth";
 import { ensurePublicUrl, log } from "@/lib/core";
+import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { unipile } from "@/lib/integrations/unipile";
 import { linkedinStatus, saveAccount } from "@/lib/services/accounts";
@@ -22,6 +23,8 @@ export async function GET(request: Request) {
     const account = await unipile.getAccount(id);
     if (account.provider !== "linkedin") return back("error=not_linkedin");
     await saveAccount("linkedin", account.id, account.name ?? "", linkedinStatus(account));
+    // A fresh sign-in ends any rest period left over from the failure.
+    if (linkedinStatus(account) === "ok") await db().update("accounts", { channel: "linkedin", external_id: account.id }, { next_send_after: null });
     await log(user.name, "account.connected", "account", account.id, account.name ?? "");
     return back("connected=1");
   } catch (e) {
