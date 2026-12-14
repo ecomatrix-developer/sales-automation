@@ -1,6 +1,6 @@
 import "server-only";
 import { env } from "../env";
-import { linkedinIdentifier } from "../core";
+import { isMemberId, linkedinIdentifier } from "../core";
 import { instantly } from "../integrations/instantly";
 import { apify, apollo, type ApifyItem, type ApolloOrg, type ApolloPerson } from "./providers";
 import { extractFromPage, extractFromResults, type Extracted } from "./classify";
@@ -29,6 +29,8 @@ function headline(text: string) {
 function newJob(kind: JobKind, phase: RunPhase, label: string, input: Obj, maxUsd?: number): Job {
   return { id: crypto.randomUUID().slice(0, 8), kind, phase, label, input, status: "pending", offset: 0, found: 0, max_usd: maxUsd };
 }
+/** LinkedIn searches also charge for each page of results, however few are kept. */
+const SEARCH_PAGE = 0.1;
 /** A generous ceiling for one actor run, from its listed price per 1,000. */
 const cap = (results: number, per1000: number) => Math.max(0.1, Math.round(((results * per1000) / 1000) * 150) / 100);
 
@@ -68,7 +70,7 @@ export function planDiscovery(config: RunConfig, icp: IcpConfig): Job[] {
       jobs.push(newJob(source, "discover", "LinkedIn people by title", {
         profileScraperMode: "Short", currentJobTitles: wanted(config, icp, "titles").slice(0, 10), locations: where,
         ...(extra.length ? { searchQuery: extra.join(" ") } : {}), maxItems: limit,
-      }, cap(limit, 8)));
+      }, cap(limit, 8) + SEARCH_PAGE * Math.ceil(limit / 25)));
     }
     if (source === "google_maps") {
       const types = uniq([...extra, ...wanted(config, icp, "company_types")]).slice(0, 6);
@@ -126,7 +128,7 @@ const profileInput = (urls: string[], withEmail: boolean) => ({
  * 1. companies with no LinkedIn page: read their website to find it;
  * 2. pull decision makers from the LinkedIn page, or from Apollo by domain.
  */
-export function planExpand(companies: Prospect[], config: RunConfig, icp: IcpConfig): { jobs: Job[]; tried: { id: string; tag: string }[] } {
+export function planExpand(companies: Prospect[], config: RunConfig, icp: IcpConfig, apolloOn: boolean): { jobs: Job[]; tried: { id: string; tag: string }[] } {
   const jobs: Job[] = [];
   const tried: { id: string; tag: string }[] = [];
   const mark = (list: Prospect[], tag: string) => list.forEach((p) => tried.push({ id: p.id, tag }));
@@ -146,9 +148,9 @@ export function planExpand(companies: Prospect[], config: RunConfig, icp: IcpCon
     jobs.push(newJob("company_employees", "expand", `Decision makers at ${group.length} companies`, {
       companies: group.map((c) => c.company_linkedin_url), jobTitles: titles, profileScraperMode: "Short ($4 per 1k)",
       maxItems: group.length * config.contacts_per_company, maxItemsPerCompany: config.contacts_per_company, companyBatchMode: "one_by_one",
-    }, cap(group.length * config.contacts_per_company, 8) + group.length * 0.02));
+    }, cap(group.length * config.contacts_per_company, 8) + group.length * SEARCH_PAGE));
 
-  const viaApollo = env.apolloKey ? open.filter((c) => !viaLinkedin.includes(c) && c.company_domain) : [];
+  const viaApollo = apolloOn ? open.filter((c) => !viaLinkedin.includes(c) && c.company_domain) : [];
   for (const group of chunk(viaApollo, 10))
     jobs.push(newJob("apollo_people", "expand", `Apollo contacts at ${group.length} companies`, {
       q_organization_domains_list: group.map((c) => c.company_domain), person_titles: titles, limit: group.length * config.contacts_per_company,
@@ -163,22 +165,24 @@ const websiteInput = (list: Prospect[]) => ({
 });
 
 /** Email finding is a waterfall: each pass only handles people the previous one missed. */
-export function planEnrich(people: Prospect[], config: RunConfig): { jobs: Job[]; tried: { id: string; tag: string }[] } {
+export function planEnrich(people: Prospect[], config: RunConfig, apolloOn: boolean): { jobs: Job[]; tried: { id: string; tag: string }[] } {
   const done = (list: Prospect[], tag: string, jobs: Job[]) => ({ jobs, tried: list.map((p) => ({ id: p.id, tag })) });
 
   // Names and profile links come first: some search results are only partial.
-  const partial = people.filter((p) => env.apolloKey && p.external_ref?.startsWith("apollo:") && !p.tried.includes("apollo"));
+  const partial = people.filter((p) => apolloOn && p.external_ref?.startsWith("apollo:") && !p.tried.includes("apollo"));
   const missing = config.find_emails ? people.filter((p) => !p.email) : [];
 
-  const forApollo = env.apolloKey
+  const forApollo = apolloOn
     ? [...new Set([...partial, ...missing.filter((p) => !p.tried.includes("apollo") && (p.linkedin_url || (p.last_name && (p.company_domain || p.company))))])]
     : [];
   if (forApollo.length)
     return done(forApollo, "apollo", chunk(forApollo, 50).map((g) => newJob("apollo_match", "enrich", `Apollo lookup for ${g.length} people`, { ids: g.map((p) => p.id) })));
 
-  const forProfile = env.apifyToken ? missing.filter((p) => p.linkedin_url && !p.tried.includes("profile")) : [];
+  // Search results carry a temporary-looking id link; reading the profile gives the real one.
+  const opaque = people.filter((p) => isMemberId(p.public_identifier));
+  const forProfile = env.apifyToken ? [...new Set([...missing.filter((p) => p.linkedin_url), ...opaque])].filter((p) => !p.tried.includes("profile")) : [];
   if (forProfile.length)
-    return done(forProfile, "profile", chunk(forProfile, 100).map((g) => newJob("profile_email", "enrich", `Checking ${g.length} profiles for emails`, profileInput(g.map((p) => p.linkedin_url!), true), cap(g.length, 10))));
+    return done(forProfile, "profile", chunk(forProfile, 100).map((g) => newJob("profile_email", "enrich", `Checking ${g.length} LinkedIn profiles`, profileInput(g.map((p) => p.linkedin_url!), config.find_emails), cap(g.length, config.find_emails ? 10 : 4))));
 
   const forSite = env.apifyToken ? missing.filter((p) => (p.company_domain || p.website) && !p.tried.includes("site_email")) : [];
   if (forSite.length) {
@@ -226,15 +230,20 @@ function mapProfile(item: ApifyItem, source: SourceId | "company_employees"): Fo
   const position = obj(arr(item.currentPosition)[0] ?? arr(item.currentPositions)[0] ?? arr(item.experience)[0]);
   const head = headline(str(item.headline, item.position));
   const slug = str(item.publicIdentifier);
-  const emails = arr(item.emails).map((e) => (typeof e === "string" ? e : str(obj(e).email, obj(e).address)));
-  const email = str(item.email, item.workEmail, ...emails);
+  const emails = arr(item.emails).map((e) => (typeof e === "string" ? { email: e } : obj(e)));
+  const best = emails.find((e) => e.status === "valid" && !e.catchAllDomain) ?? emails[0] ?? {};
+  const email = str(item.email, item.workEmail, best.email, best.address);
+  const askedCompanies = arr(obj(obj(item._meta).query).currentCompanies);
   return {
     kind: "person",
     first_name: str(item.firstName), last_name: str(item.lastName),
     title: str(position.position, position.title, head.title), company: str(position.companyName, head.company),
-    company_linkedin_url: str(position.companyLinkedinUrl, position.companyLink),
+    company_linkedin_url: str(askedCompanies.length === 1 ? askedCompanies[0] : "", position.companyLinkedinUrl, position.companyLink),
     linkedin_url: slug ? `https://www.linkedin.com/in/${slug}` : str(item.linkedinUrl, item.profileUrl),
     email, email_source: email ? "LinkedIn email search" : "",
+    email_status: best.status === "valid" ? (best.catchAllDomain ? "risky" : "valid") : "unknown",
+    // The profile reader answers with a different id and link, so keep the link we asked about.
+    asked: str(obj(item.originalQuery).url),
     city: str(parsed.city, location.linkedinText, typeof item.location === "string" ? item.location : ""),
     country: str(parsed.countryFull, parsed.country, location.countryCode, parsed.countryCode),
     about: str(item.about, item.headline), source,
@@ -295,10 +304,13 @@ const ACTORS: Partial<Record<JobKind, string>> = {
 };
 export const usesApify = (job: Job) => Boolean(ACTORS[job.kind]);
 
+/** Apify refuses a run of these actors with a lower spending ceiling. It is a ceiling, not the price. */
+const MIN_CEILING: Partial<Record<JobKind, number>> = { google_maps: 0.5, web_search: 0.5, website_contacts: 0.5 };
+
 const FINISHED = ["SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"];
 const MAX_MINUTES = 15;
 
-async function readItems(job: Job, items: ApifyItem[], model: string): Promise<{ found: Found[]; sites: Site[] }> {
+async function readItems(job: Job, items: ApifyItem[], model: string, spend: { usd: number }): Promise<{ found: Found[]; sites: Site[] }> {
   const found: (Found | null)[] = [];
   const sites: Site[] = [];
   switch (job.kind) {
@@ -310,7 +322,7 @@ async function readItems(job: Job, items: ApifyItem[], model: string): Promise<{
     case "google_maps": found.push(...items.map(mapPlace)); break;
     case "web_search": {
       const results = items.flatMap((page) => arr(page.organicResults).map(obj).map((r) => ({ title: str(r.title), url: str(r.url), description: str(r.description) })));
-      found.push(...(await extractFromResults(results, model)).map((r) => fromExtracted(r, "web_search")));
+      found.push(...(await extractFromResults(results, model, spend)).map((r) => fromExtracted(r, "web_search")));
       break;
     }
     case "website_contacts":
@@ -329,10 +341,10 @@ async function stepApify(job: Job, model: string, budgetLeft: number): Promise<S
   if (job.status === "pending") {
     const max = Math.min(job.max_usd ?? 1, budgetLeft);
     if (max < 0.05) return { job: { ...job, status: "failed", max_usd: 0, error: "Spending limit for this search reached." }, ...none };
-    const run = await apify.start(ACTORS[job.kind]!, job.input, max);
+    const run = await apify.start(ACTORS[job.kind]!, job.input, Math.max(max, MIN_CEILING[job.kind] ?? 0));
     return { job: { ...job, status: "running", run_id: run.id, dataset_id: run.defaultDatasetId, max_usd: max, started_at: new Date().toISOString() }, ...none };
   }
-  const status = await apify.status(job.run_id!);
+  const { status } = await apify.run(job.run_id!);
   if (!FINISHED.includes(status)) {
     if (Date.now() - Date.parse(job.started_at!) > MAX_MINUTES * 60_000) await apify.abort(job.run_id!);
     return { job, ...none };
@@ -340,10 +352,15 @@ async function stepApify(job: Job, model: string, budgetLeft: number): Promise<S
   // Web results go through the AI, so they are read in smaller pages.
   const size = job.kind === "web_search" ? 4 : 200;
   const items = await apify.items(job.dataset_id!, job.offset, size);
-  const out = await readItems(job, items, model);
+  const spend = { usd: 0 };
+  const out = await readItems(job, items, model, spend);
+  job = { ...job, ai_usd: (job.ai_usd ?? 0) + spend.usd };
   const finished = items.length < size;
   const total = job.found + out.found.length + out.sites.length;
   const failed = finished && status !== "SUCCEEDED" && !total;
+  const words = String(job.input.searchQuery ?? "").split(" ");
+  if (job.kind === "linkedin_companies" && finished && !failed && !total && words.length > 1)
+    return { job: { ...job, status: "pending", offset: 0, input: { ...job.input, searchQuery: words.slice(0, -1).join(" ") } }, ...out };
   return {
     job: { ...job, offset: job.offset + items.length, found: total, status: finished ? (failed ? "failed" : "done") : "running", error: failed ? `Apify run ${status.toLowerCase()}` : undefined },
     ...out,
@@ -414,6 +431,7 @@ async function stepUrls(job: Job, model: string): Promise<StepResult> {
   const url = urls[job.offset];
   let found: Found[] = [];
   let error = job.error;
+  const spend = { usd: 0 };
   const slug = linkedinIdentifier(url);
   if (slug) found = [{ kind: "person", linkedin_url: url, source: "urls", signal: "Added from a pasted link" }];
   else if (companySlug(url))
@@ -424,14 +442,14 @@ async function stepUrls(job: Job, model: string): Promise<StepResult> {
       if (domain) found = [{ kind: "company", company: domain.split(".")[0], website: url, source: "urls", signal: "Added from a pasted link", signal_url: url }];
     } else {
       try {
-        found = (await extractFromPage(url, model)).map((r) => fromExtracted(r, "urls")).filter((f): f is Found => Boolean(f));
+        found = (await extractFromPage(url, model, spend)).map((r) => fromExtracted(r, "urls")).filter((f): f is Found => Boolean(f));
       } catch (e) {
         error = `Could not read ${url}: ${e instanceof Error ? e.message : "unknown error"}`;
       }
     }
   }
   const offset = job.offset + 1;
-  return { job: { ...job, offset, error, found: job.found + found.length, status: offset >= urls.length ? "done" : "running" }, found, sites: [] };
+  return { job: { ...job, ai_usd: (job.ai_usd ?? 0) + spend.usd, offset, error, found: job.found + found.length, status: offset >= urls.length ? "done" : "running" }, found, sites: [] };
 }
 
 /** Moves one job forward by one request or one page of results. */

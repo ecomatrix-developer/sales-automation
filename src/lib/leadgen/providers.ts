@@ -24,12 +24,24 @@ export const apify = {
     (await json<{ data: { id: string; defaultDatasetId: string } }>("Apify", `${APIFY}/actors/${actor}/runs?maxTotalChargeUsd=${maxUsd.toFixed(2)}`, {
       method: "POST", headers: apifyHeaders(), body: JSON.stringify(input),
     })).data,
-  status: async (runId: string) =>
-    (await json<{ data: { status: string } }>("Apify", `${APIFY}/actor-runs/${encodeURIComponent(runId)}`, { headers: apifyHeaders() })).data.status,
+  run: async (runId: string) =>
+    (await json<{ data: { status: string; usageTotalUsd?: number; finishedAt?: string | null } }>("Apify", `${APIFY}/actor-runs/${encodeURIComponent(runId)}`, { headers: apifyHeaders() })).data,
   abort: (runId: string) => json("Apify", `${APIFY}/actor-runs/${encodeURIComponent(runId)}/abort`, { method: "POST", headers: apifyHeaders() }),
   items: (datasetId: string, offset: number, limit: number) =>
     json<ApifyItem[]>("Apify", `${APIFY}/datasets/${encodeURIComponent(datasetId)}/items?clean=1&offset=${offset}&limit=${limit}`, { headers: apifyHeaders() }),
 };
+
+/** This month's spend on the Apify account, or null if it cannot be read. */
+export async function apifyMonth() {
+  if (!env.apifyToken) return null;
+  try {
+    const { data } = await json<{ data: { limits: { maxMonthlyUsageUsd: number }; current: { monthlyUsageUsd: number }; monthlyUsageCycle?: { endAt?: string } } }>(
+      "Apify", `${APIFY}/users/me/limits`, { headers: apifyHeaders() });
+    return { used: data.current.monthlyUsageUsd, limit: data.limits.maxMonthlyUsageUsd, resets: data.monthlyUsageCycle?.endAt ?? null };
+  } catch {
+    return null;
+  }
+}
 
 /* ------------------------------------------------------------------ Apollo */
 
@@ -76,9 +88,26 @@ export interface ApolloOrg {
 }
 
 export const apollo = {
+  /** Company details by domain. Allowed on the free plan. */
+  org: (domain: string) => json<{ organization?: ApolloOrg }>("Apollo", `${APOLLO}/organizations/enrich?domain=${encodeURIComponent(domain)}`, {
+    headers: { "x-api-key": env.apolloKey, accept: "application/json" },
+  }),
   people: (query: Record<string, string | number | string[]>) => apolloCall<{ total_entries?: number; people?: ApolloPerson[] }>("/mixed_people/api_search", query),
   companies: (query: Record<string, string | number | string[]>) => apolloCall<{ organizations?: ApolloOrg[]; accounts?: ApolloOrg[] }>("/mixed_companies/search", query),
   /** Up to 10 people per call. Uses credits when an email is found. */
   match: (details: Record<string, string>[]) =>
     apolloCall<{ matches?: (ApolloPerson | null)[] }>("/people/bulk_match", { reveal_personal_emails: "false", reveal_phone_number: "false" }, { details }),
 };
+
+let searchAllowed: { value: boolean; at: number } | null = null;
+/**
+ * Apollo's free plan refuses people search, company search and matching. Asking for one person costs
+ * no credits and tells us which plan the key is on; the answer is remembered for an hour.
+ */
+export async function apolloSearchAllowed() {
+  if (!env.apolloKey) return false;
+  if (searchAllowed && Date.now() - searchAllowed.at < 3600_000) return searchAllowed.value;
+  const value = await apollo.people({ per_page: 1 }).then(() => true, () => false);
+  searchAllowed = { value, at: Date.now() };
+  return value;
+}

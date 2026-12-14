@@ -1,12 +1,13 @@
 import "server-only";
 import { db, UniqueViolation } from "../db";
 import { env, isDemo } from "../env";
-import { getSettings, log, now } from "../core";
+import { getSettings, isMemberId, linkedinIdentifier, log, now } from "../core";
 import { instantly } from "../integrations/instantly";
 import { classifyBatch, hardReject } from "./classify";
 import { demoStep } from "./demo";
+import { addToFunnel } from "./funnel";
 import { clean, companyKey, companySlug, type Found } from "./normalize";
-import { apify } from "./providers";
+import { apify, apollo, apolloSearchAllowed } from "./providers";
 import { planDiscovery, planEnrich, planExpand, stepJob, usesApify, type Site } from "./sources";
 import type { Job, LeadRun, Prospect, RunConfig, RunPhase, Tier } from "./types";
 
@@ -34,6 +35,36 @@ export async function cancelRun(id: string, actor: string) {
       await apify.abort(job.run_id!).catch(() => {});
   await db().update("lead_runs", { id }, { status: "cancelled", updated_at: now() });
   await log(actor, "leadgen.cancelled", "run", id);
+}
+
+/** Reads what Apify charged for steps that have finished. The figure can trail the run by a few seconds. */
+export async function refreshCosts(run: LeadRun): Promise<LeadRun> {
+  const open = run.jobs.filter((j) => usesApify(j) && j.run_id && !j.cost_final);
+  if (isDemo || run.status === "running" || !open.length) return run;
+  const read = new Map<string, Partial<Job>>();
+  await Promise.all(open.map(async (j) => {
+    const r = await apify.run(j.run_id!).catch(() => null);
+    if (r) read.set(j.id, { cost_usd: r.usageTotalUsd ?? 0, cost_final: Boolean(r.finishedAt) && Date.now() - Date.parse(r.finishedAt!) > 60_000 });
+  }));
+  if (!read.size) return run;
+  const jobs = run.jobs.map((j) => ({ ...j, ...read.get(j.id) }));
+  await db().update("lead_runs", { id: run.id, status: run.status }, { jobs });
+  return { ...run, jobs };
+}
+
+/**
+ * Keeps every strong and possible fit under Generated leads, so nothing found is lost. Nothing is
+ * contacted. Emails found by a later pass are copied onto leads saved earlier.
+ */
+async function saveFits(run: LeadRun) {
+  const people = await db().list("prospects", { run_id: run.id, kind: "person" });
+  for (const p of people.filter((x) => x.status === "added" && x.lead_id && x.email)) {
+    const lead = await db().get("leads", { id: p.lead_id! });
+    if (lead && !lead.email)
+      await db().update("leads", { id: lead.id }, { email: p.email, email_status: p.email_status, updated_at: now() }).catch(() => {});
+  }
+  const fits = people.filter((p) => p.status === "new" && (p.tier === "hot" || p.tier === "warm") && (p.email || p.public_identifier));
+  if (fits.length) await addToFunnel(fits.map((p) => p.id), { email: false, linkedin: false, campaign: "" }, run.created_by);
 }
 
 /** Run another pass for rows the user picked: find people at companies, or find emails. */
@@ -153,11 +184,14 @@ async function applyEnrichment(run: LeadRun, found: Found[]) {
   for (const f of found) {
     const p = clean({ ...f, external_ref: f.external_ref ?? f.id ?? null });
     if (!p) continue;
+    const asked = linkedinIdentifier(f.asked);
     const target = people.find(
-      (x) => x.id === f.id || (p.public_identifier && x.public_identifier === p.public_identifier) || (p.external_ref && x.external_ref === p.external_ref),
+      (x) => x.id === f.id || (asked && x.public_identifier === asked) || (p.public_identifier && x.public_identifier === p.public_identifier) || (p.external_ref && x.external_ref === p.external_ref),
     );
     if (!target) continue;
     const patch = fill(target, p);
+    if (p.public_identifier && isMemberId(target.public_identifier) && !isMemberId(p.public_identifier))
+      Object.assign(patch, { public_identifier: p.public_identifier, linkedin_url: p.linkedin_url });
     // Apollo search hides surnames until the record is matched.
     if (p.last_name && p.last_name.length > target.last_name.length && p.last_name[0] === (target.last_name[0] ?? p.last_name[0])) patch.last_name = p.last_name;
     if (patch.email) {
@@ -206,8 +240,11 @@ async function applySites(run: LeadRun, phase: RunPhase, sites: Site[]) {
 
 /* ------------------------------------------------------------------ Phases */
 
+// Rows picked by hand are worked on even after they were saved; an automatic pass only takes new ones.
 const eligible = (run: LeadRun, p: Prospect) =>
-  p.status === "new" && (run.focus_ids ? run.focus_ids.includes(p.id) || Boolean(p.parent_id && run.focus_ids.includes(p.parent_id)) : p.tier === "hot" || p.tier === "warm");
+  run.focus_ids
+    ? p.status !== "dismissed" && (run.focus_ids.includes(p.id) || Boolean(p.parent_id && run.focus_ids.includes(p.parent_id)))
+    : p.status === "new" && (p.tier === "hot" || p.tier === "warm");
 
 const note = (run: LeadRun, text: string) => {
   if (!run.notes.includes(text)) run.notes = [...run.notes, text].slice(-20);
@@ -247,10 +284,36 @@ async function runJobs(run: LeadRun, deadline: number): Promise<boolean> {
   return false;
 }
 
+/**
+ * Fills size, industry and LinkedIn page for companies from Maps or the web, which arrive with little
+ * to score on. This lookup is the one Apollo call its free plan allows; it uses one credit each.
+ */
+async function fillCompanies(run: LeadRun, deadline: number) {
+  if (isDemo || !env.apolloKey) return;
+  const rows = (await db().list("prospects", { run_id: run.id, kind: "company", tier: null }))
+    .filter((p) => p.status === "new" && p.company_domain && p.employees == null && !p.tried.includes("apollo_org"))
+    .slice(0, 25);
+  for (const p of rows) {
+    if (Date.now() > deadline) return;
+    try {
+      const o = (await apollo.org(p.company_domain)).organization;
+      const found = o ? clean({
+        kind: "company", company: o.name ?? p.company, employees: o.estimated_num_employees ?? null, industry: o.industry, about: o.short_description,
+        company_linkedin_url: o.linkedin_url, city: o.city, country: o.country,
+      }) : null;
+      await db().update("prospects", { id: p.id }, { ...(found ? fill(p, found) : {}), tried: [...p.tried, "apollo_org"] });
+    } catch (e) {
+      note(run, `Apollo company details: ${e instanceof Error ? e.message.slice(0, 200) : "failed"}`);
+      return;
+    }
+  }
+}
+
 const unscored = async (run: LeadRun) => (await db().list("prospects", { run_id: run.id, tier: null })).filter((p) => p.status === "new");
 
 /** Scores everything not yet scored. Returns true when finished. */
 async function runScoring(run: LeadRun, deadline: number): Promise<boolean> {
+  await fillCompanies(run, deadline - 20_000);
   let pending = await unscored(run);
   if (!pending.length) return true;
   const { icp, ai_model } = await getSettings();
@@ -283,16 +346,25 @@ async function runScoring(run: LeadRun, deadline: number): Promise<boolean> {
   }
 
   pending = forAi;
+  const spend = { usd: 0 };
+  let scored = 0;
   while (pending.length && Date.now() < deadline) {
     const batch = pending.slice(0, 15);
     pending = pending.slice(15);
-    const verdicts = await classifyBatch(batch, icp, run.config.services, ai_model);
+    const verdicts = await classifyBatch(batch, icp, run.config.services, ai_model, spend);
+    scored += batch.length;
     for (const p of batch) {
       const v = verdicts.get(p.id);
       await db().update("prospects", { id: p.id }, v
         ? { ...v, flags: [...flagsFor(p), ...v.flags] }
         : { score: icp.warm - 1, tier: "park" as Tier, service: run.config.services[0], reason: "Could not be scored automatically. Check by hand.", flags: [...flagsFor(p), "not scored"] });
     }
+  }
+  if (scored) {
+    const id = `ai-${run.phase}`;
+    const before = run.jobs.find((j) => j.id === id);
+    const job: Job = { id, kind: "ai_scoring", phase: run.phase, label: "Claude: scoring results", input: {}, status: "done", offset: 0, found: (before?.found ?? 0) + scored, ai_usd: (before?.ai_usd ?? 0) + spend.usd };
+    run.jobs = [...run.jobs.filter((j) => j.id !== id), job];
   }
   return !pending.length;
 }
@@ -304,7 +376,7 @@ async function runVerification(run: LeadRun, deadline: number): Promise<boolean>
     return true;
   }
   const people = (await db().list("prospects", { run_id: run.id, kind: "person" })).filter(
-    (p) => p.email && p.status === "new" && p.tier !== "reject" && p.email_status === "unknown" && !p.tried.includes("verified"),
+    (p) => p.email && p.status !== "dismissed" && p.tier !== "reject" && p.email_status === "unknown" && !p.tried.includes("verified"),
   );
   if (!people.length) return true;
   let waiting = 0;
@@ -372,10 +444,10 @@ async function advancePhase(run: LeadRun, deadline: number): Promise<void> {
         return;
       }
       const { icp } = await getSettings();
-      const plan = planExpand(companies, run.config, icp);
+      const plan = planExpand(companies, run.config, icp, await apolloSearchAllowed());
       if (plan.jobs.length) await planned(plan, companies);
       else {
-        if (companies.some((c) => !c.tried.includes("people"))) note(run, "Some companies could not be searched for people: they need a LinkedIn page (Apify) or a domain (Apollo).");
+        if (companies.some((c) => !c.tried.includes("people"))) note(run, "Some companies could not be searched for people: they need a LinkedIn page, or a paid Apollo plan.");
         to("qualify_people");
       }
       return;
@@ -393,7 +465,7 @@ async function advancePhase(run: LeadRun, deadline: number): Promise<void> {
         else to("verify");
         return;
       }
-      const plan = planEnrich(people, run.config);
+      const plan = planEnrich(people, run.config, await apolloSearchAllowed());
       if (plan.jobs.length) await planned(plan, people);
       else to("verify");
       return;
@@ -432,6 +504,8 @@ export async function stepRun(id: string): Promise<LeadRun | null> {
   const [saved] = await db().update("lead_runs", { id, status: "running" }, {
     status: run.status, phase: run.phase, jobs: run.jobs, notes: run.notes, focus_ids: run.focus_ids, locked_until: null, updated_at: now(),
   });
+  if (saved?.status === "done") await saveFits(saved).catch((e) => log("system", "leadgen.save_failed", "run", id, (e as Error).message));
+  if (saved?.status === "done") await refreshCosts(saved).catch(() => {});
   if (saved?.status === "done") await log("system", "leadgen.finished", "run", id, `${(await db().list("prospects", { run_id: id })).length} results`);
   return saved ?? db().get("lead_runs", { id });
 }

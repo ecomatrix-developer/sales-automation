@@ -1,7 +1,8 @@
 import { companyDomainFromEmail, linkedinIdentifier, normDomain, normEmail } from "../core";
 import type { Prospect } from "./types";
 
-export type Found = Partial<Prospect> & { kind: Prospect["kind"] };
+/** asked: the profile link we sent to be read, used to match the answer back to its person. */
+export type Found = Partial<Prospect> & { kind: Prospect["kind"]; asked?: string };
 
 const text = (v: unknown, max = 500) => (typeof v === "string" || typeof v === "number" ? String(v).replace(/\s+/g, " ").trim().slice(0, max) : "");
 

@@ -60,8 +60,12 @@ export const normDomain = (v?: string | null) => {
 
 export const linkedinIdentifier = (url?: string | null) => {
   const m = (url ?? "").match(/linkedin\.com\/in\/([^/?#]+)/i);
-  return m ? decodeURIComponent(m[1]).toLowerCase() : null;
+  if (!m) return null;
+  const id = decodeURIComponent(m[1]);
+  // Member ids ("ACwAA…", returned by LinkedIn searches) are case sensitive; public names are not.
+  return isMemberId(id) ? id : id.toLowerCase();
 };
+export const isMemberId = (id?: string | null) => /^AC[a-z]AA[A-Za-z0-9_-]{15,}$/.test(id ?? "");
 
 const FREE_MAIL = new Set(["gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "live.com", "aol.com", "proton.me", "protonmail.com"]);
 export const companyDomainFromEmail = (email: string | null) => {

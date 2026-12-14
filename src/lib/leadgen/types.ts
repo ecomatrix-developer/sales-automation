@@ -91,7 +91,7 @@ export const PHASES: { id: RunPhase; label: string }[] = [
   { id: "done", label: "Ready to review" },
 ];
 
-export type JobKind = SourceId | "company_employees" | "profile_email" | "website_contacts" | "apollo_match";
+export type JobKind = SourceId | "company_employees" | "profile_email" | "website_contacts" | "apollo_match" | "ai_scoring";
 
 export interface Job {
   id: string;
@@ -105,6 +105,11 @@ export interface Job {
   offset: number;
   found: number;
   max_usd?: number;
+  /** What Apify actually charged, and whether that figure has settled. */
+  cost_usd?: number;
+  cost_final?: boolean;
+  /** Claude tokens used by this step, in US dollars. */
+  ai_usd?: number;
   started_at?: string;
   error?: string;
 }

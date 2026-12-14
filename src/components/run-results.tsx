@@ -8,6 +8,7 @@ import { Select } from "./select";
 import { Linkedin, Mail } from "./icons";
 import { Badge, Empty, type Tone } from "./ui";
 import { addProspects, deleteSearch, dismissProspects, findMore, stopSearch } from "@/lib/actions/leadgen";
+import { money, runCost } from "@/lib/leadgen/cost";
 import { DISMISS_REASONS, PHASES, SOURCES, TIERS, type LeadRun, type Prospect, type Tier } from "@/lib/leadgen/types";
 
 const TONE: Record<Tier, Tone> = { hot: "good", warm: "warn", park: "plain", reject: "bad" };
@@ -48,7 +49,7 @@ export function RunResults({ run, rows, campaigns }: { run: LeadRun; rows: Prosp
   const confirm = useConfirm();
   const progressError = useProgress(run);
   const [view, setView] = useState<"person" | "company">("person");
-  const [filter, setFilter] = useState({ tier: "fit", service: "", contact: "", status: "new", q: "" });
+  const [filter, setFilter] = useState({ tier: "fit", service: "", contact: "", status: "open", q: "" });
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null);
   const [funnel, setFunnel] = useState<null | { email: boolean; linkedin: boolean }>(null);
@@ -67,7 +68,7 @@ export function RunResults({ run, rows, campaigns }: { run: LeadRun; rows: Prosp
       .filter(
         (p) =>
           p.kind === view &&
-          (filter.status === "all" || p.status === filter.status) &&
+          (filter.status === "all" || (filter.status === "open" ? p.status !== "dismissed" : p.status === filter.status)) &&
           (filter.tier === "all" || (filter.tier === "fit" ? p.tier === "hot" || p.tier === "warm" || p.tier === null : p.tier === filter.tier)) &&
           (!filter.service || p.service === filter.service) &&
           (!filter.contact || (filter.contact === "email" ? p.email : filter.contact === "linkedin" ? p.linkedin_url || p.company_linkedin_url : p.email && p.linkedin_url)) &&
@@ -94,6 +95,10 @@ export function RunResults({ run, rows, campaigns }: { run: LeadRun; rows: Prosp
     ["With LinkedIn", people.filter((p) => p.linkedin_url).length],
   ] as const;
   const phase = PHASES.findIndex((p) => p.id === run.phase);
+  const cost = runCost(run);
+  const saved = people.filter((p) => p.status === "added").length;
+  const apolloUsed = rows.filter((p) => p.tried.includes("apollo_org")).length;
+  const verifications = rows.filter((p) => p.tried.includes("verified")).length;
   const exportUrl = (format: string) => `/api/export?format=${format}&run=${run.id}${ids.length ? `&ids=${ids.join(",")}` : ""}`;
   const warmCount = chosen.filter((p) => p.tier === "warm").length;
 
@@ -108,7 +113,7 @@ export function RunResults({ run, rows, campaigns }: { run: LeadRun; rows: Prosp
           {run.status === "running" ? (
             <button className="btn-danger btn-sm" disabled={pending} onClick={() => act(() => stopSearch(run.id))}><Square size={12} /> Stop</button>
           ) : (
-            <button className="btn-ghost btn-sm" disabled={pending} aria-label="Delete search" onClick={async () => (await confirm("Delete this search and its results? Leads already saved are kept.")) && act(() => deleteSearch(run.id), () => router.push("/lead-generator"))}><Trash2 size={13} /></button>
+            <button className="btn-ghost btn-sm" disabled={pending} aria-label="Delete search" onClick={async () => (await confirm("Delete this search and its results? Saved leads are kept, but this search's cost drops out of the total.")) && act(() => deleteSearch(run.id), () => router.push("/lead-generator"))}><Trash2 size={13} /></button>
           )}
         </div>
 
@@ -128,12 +133,18 @@ export function RunResults({ run, rows, campaigns }: { run: LeadRun; rows: Prosp
             <ul className="mt-1 space-y-0.5">
               {run.jobs.map((j) => (
                 <li key={j.id} className="flex flex-wrap gap-2">
-                  <span className="w-16 font-semibold">{j.status}</span><span>{j.label}</span><span className="text-muted">{j.found} found{j.max_usd ? `, capped at $${j.max_usd.toFixed(2)}` : ""}</span>
+                  <span className="w-16 font-semibold">{j.status}</span><span>{j.label}</span><span className="text-muted">{j.found} found{j.cost_usd != null ? `, ${money(j.cost_usd)} Apify` : j.max_usd ? `, limit $${j.max_usd.toFixed(2)}` : ""}{j.ai_usd ? `, ${money(j.ai_usd)} Claude` : ""}</span>
                 </li>
               ))}
             </ul>
           </details>
         )}
+        <p className="mt-3 rounded-xl bg-white/60 px-3 py-2 text-sm" aria-label="Cost of this search">
+          <b>This search cost {money(cost.total)}</b>
+          <span className="text-muted"> · Apify {money(cost.apify)} · Claude {money(cost.claude)}
+            {apolloUsed > 0 && ` · ${apolloUsed} Apollo credits`}{verifications > 0 && ` · ${verifications} Instantly verifications`}
+            {saved > 0 && ` · ${saved} leads saved, about ${money(cost.total / saved)} each`}</span>
+        </p>
         <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
           {stats.map(([label, value]) => (
             <div key={label} className="rounded-xl bg-white/60 px-3 py-2"><dd className="font-display text-xl font-bold">{value}</dd><dt className="text-xs text-muted">{label}</dt></div>
@@ -166,8 +177,9 @@ export function RunResults({ run, rows, campaigns }: { run: LeadRun; rows: Prosp
           <option value="both">Has both</option>
         </Select>
         <Select className="input !w-auto" aria-label="Status" value={filter.status} onChange={(e) => set({ status: e.target.value })}>
-          <option value="new">Not yet used</option>
-          <option value="added">Added</option>
+          <option value="open">All except dismissed</option>
+          <option value="new">Not yet saved</option>
+          <option value="added">Saved to leads</option>
           <option value="dismissed">Dismissed</option>
           <option value="all">All</option>
         </Select>
@@ -213,7 +225,7 @@ export function RunResults({ run, rows, campaigns }: { run: LeadRun; rows: Prosp
                       <span className="block font-semibold text-brand-700 hover:underline">{view === "person" ? fullName(p) : p.company}</span>
                       <span className="block text-xs text-muted">{view === "person" ? p.title : p.industry}</span>
                     </button>
-                    {p.status !== "new" && <Badge tone={p.status === "added" ? "brand" : "plain"}>{p.status === "added" ? "added" : `dismissed: ${p.dismiss_reason}`}</Badge>}
+                    {p.status !== "new" && <Badge tone={p.status === "added" ? "brand" : "plain"}>{p.status === "added" ? "saved to leads" : `dismissed: ${p.dismiss_reason}`}</Badge>}
                   </td>
                   <td className="min-w-36">
                     {view === "person" ? p.company : <span className="inline-flex items-center gap-1"><Building2 size={13} /> {people.filter((x) => x.parent_id === p.id).length} found</span>}

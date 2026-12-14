@@ -20,7 +20,7 @@ export function SearchBuilder({ icp, connected }: { icp: IcpConfig; connected: R
   const [sources, setSources] = useState<SourceId[]>((["linkedin_posts", "linkedin_companies", "google_maps"] as const).filter(() => connected.apify));
   const [countries, setCountries] = useState<string[]>(icp.countries);
   const [text, setText] = useState({ regions: "", keywords: "", titles: "", urls: "" });
-  const [n, setN] = useState({ limit: 50, contacts_per_company: 3, budget_usd: 5 });
+  const [n, setN] = useState({ limit: 50, contacts_per_company: 3, budget_usd: 2 });
   const [opts, setOpts] = useState({ expand_companies: true, find_emails: true, verify_emails: true, include_commenters: false });
 
   const toggle = <T,>(items: T[], item: T) => (items.includes(item) ? items.filter((x) => x !== item) : [...items, item]);
@@ -76,7 +76,7 @@ export function SearchBuilder({ icp, connected }: { icp: IcpConfig; connected: R
               <label key={s.id} className={`flex gap-2.5 rounded-xl border p-3 text-sm ${on ? "border-brand-500 bg-white" : "border-white bg-white/50"} ${ready ? "cursor-pointer" : "opacity-60"}`}>
                 <input type="checkbox" className="mt-0.5 shrink-0" checked={on} disabled={!ready} onChange={() => setSources(toggle(sources, s.id))} />
                 <span>
-                  <span className="flex flex-wrap items-center gap-1.5 font-semibold">{s.label} {!ready && <Badge tone="warn">needs {s.needs} key</Badge>}</span>
+                  <span className="flex flex-wrap items-center gap-1.5 font-semibold">{s.label} {!ready && <Badge tone="warn">{s.needs === "apollo" ? "needs paid Apollo plan" : `needs ${s.needs} key`}</Badge>}</span>
                   <span className="block text-xs text-muted">{s.finds}</span>
                   <span className="mt-1 block text-xs text-gold-700">{s.cost}</span>
                 </span>

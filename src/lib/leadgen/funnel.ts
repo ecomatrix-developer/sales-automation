@@ -34,7 +34,7 @@ export async function addToFunnel(ids: string[], choice: FunnelChoice, actor: st
   const picked = await db().list("prospects", { id: ids });
   const companies = picked.filter((p) => p.kind === "company");
   const children = companies.length
-    ? (await db().list("prospects", { parent_id: companies.map((c) => c.id) })).filter((p) => p.status === "new" && p.tier !== "reject")
+    ? (await db().list("prospects", { parent_id: companies.map((c) => c.id) })).filter((p) => p.status !== "dismissed" && p.tier !== "reject")
     : [];
   const people = [...new Map([...picked.filter((p) => p.kind === "person"), ...children].map((p) => [p.id, p])).values()];
   if (!people.length) throw new Error("There are no people to add yet. Use “Find contacts” on the selected companies first.");

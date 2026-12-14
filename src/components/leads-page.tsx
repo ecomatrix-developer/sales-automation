@@ -6,8 +6,8 @@ import { db } from "@/lib/db";
 import { findDuplicates } from "@/lib/actions/leads";
 import { visibleLeads } from "@/lib/queries";
 
-export async function LeadsPage({ path, title, description, source, searchParams }: {
-  path: string; title: string; description: string; source?: "generated"; searchParams: Promise<{ channel?: string }>;
+export async function LeadsPage({ path, title, description, source, searchParams, summary }: {
+  path: string; title: string; description: string; summary?: React.ReactNode; source?: "generated"; searchParams: Promise<{ channel?: string }>;
 }) {
   const user = await requireUser();
   const channel = parseChannel((await searchParams).channel);
@@ -34,6 +34,7 @@ export async function LeadsPage({ path, title, description, source, searchParams
       <PageHeader title={title} description={description}>
         <ChannelSwitch channel={channel} path={path} counts={{ email: leads.filter((l) => l.email).length, linkedin: leads.filter((l) => l.public_identifier).length }} />
       </PageHeader>
+      {summary}
       <Duplicates groups={duplicates} />
       <LeadsTable key={channel} rows={rows} channel={channel} campaigns={campaigns} caps={caps} owners={profiles.map((p) => ({ id: p.id, name: p.full_name || p.email }))} source={source} />
     </>

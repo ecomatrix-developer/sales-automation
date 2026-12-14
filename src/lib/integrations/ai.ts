@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { env, isDemo } from "../env";
+import { claudeUsd } from "../leadgen/cost";
 import type { Channel, KnowledgeDoc } from "../types";
 
 export const ReplySchema = z.object({
@@ -42,6 +43,8 @@ export async function structured<T extends z.ZodType>(opts: {
   user: string;
   schema: T;
   tools?: Anthropic.Beta.BetaToolUnion[];
+  /** Adds the price of every call made to this running total. */
+  spend?: { usd: number };
 }): Promise<z.infer<T> | null> {
   const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: opts.user }];
   for (let turn = 0; turn < 4; turn++) {
@@ -55,6 +58,7 @@ export async function structured<T extends z.ZodType>(opts: {
       fallbacks: "default",
       output_config: { effort: opts.effort ?? "medium", format: zodOutputFormat(opts.schema) },
     });
+    if (opts.spend) opts.spend.usd += claudeUsd(res.model, res.usage.input_tokens, res.usage.output_tokens);
     if (res.stop_reason === "pause_turn") {
       messages.push({ role: "assistant", content: res.content as Anthropic.Beta.BetaContentBlockParam[] });
       continue;

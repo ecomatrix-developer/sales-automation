@@ -7,6 +7,7 @@ import { env, isDemo } from "../env";
 import { getSettings, log, saveSettings } from "../core";
 import { planSearch, type SearchPlan } from "../leadgen/classify";
 import { cancelRun, createRun, requestMore, stepRun } from "../leadgen/engine";
+import { apolloSearchAllowed } from "../leadgen/providers";
 import { addToFunnel, type FunnelChoice } from "../leadgen/funnel";
 import { DISMISS_REASONS, SOURCES, type IcpConfig, type RunConfig, type SourceId } from "../leadgen/types";
 import type { LinkedinSequence } from "../types";
@@ -14,11 +15,11 @@ import type { LinkedinSequence } from "../types";
 const lines = (v: unknown, max = 30) => (Array.isArray(v) ? v : []).map((x) => String(x).trim().slice(0, 300)).filter(Boolean).slice(0, max);
 const between = (v: unknown, min: number, max: number, fallback: number) => (Number.isFinite(Number(v)) ? Math.max(min, Math.min(max, Number(v))) : fallback);
 
-const connected = () => ({ none: true, apify: isDemo || Boolean(env.apifyToken), apollo: isDemo || Boolean(env.apolloKey), instantly: isDemo || Boolean(env.instantlyKey) });
+const connected = async () => ({ none: true, apify: isDemo || Boolean(env.apifyToken), apollo: isDemo || (await apolloSearchAllowed()), instantly: isDemo || Boolean(env.instantlyKey) });
 
 /** Checks everything coming from the browser before anything is spent. */
-function checkConfig(input: RunConfig): RunConfig {
-  const ready = connected();
+async function checkConfig(input: RunConfig): Promise<RunConfig> {
+  const ready = await connected();
   const sources = lines(input.sources).filter((id): id is SourceId => SOURCES.some((s) => s.id === id && ready[s.needs]));
   if (!sources.length) throw new Error("Pick at least one connected source.");
   const services = lines(input.services);
@@ -46,7 +47,7 @@ function checkConfig(input: RunConfig): RunConfig {
 export async function startSearch(name: string, config: RunConfig) {
   return run<string>(async () => {
     const user = await requirePermission("leads.bulk");
-    const created = await createRun(name, checkConfig(config), user.name);
+    const created = await createRun(name, await checkConfig(config), user.name);
     await stepRun(created.id);
     return { message: "Search started.", data: created.id };
   });
@@ -57,7 +58,7 @@ export async function suggestSearch(request: string) {
     await requirePermission("leads.bulk");
     if (request.trim().length < 5) throw new Error("Describe who you are looking for.");
     const { icp, ai_model } = await getSettings();
-    const ready = connected();
+    const ready = await connected();
     const plan = await planSearch(request, icp, SOURCES.filter((s) => ready[s.needs] && s.id !== "urls").map((s) => s.id), ai_model);
     return { message: "Form filled in. Check it, then start the search.", data: plan };
   });
