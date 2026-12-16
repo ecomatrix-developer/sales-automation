@@ -99,7 +99,8 @@ export interface EmailStep {
 }
 export interface LinkedinSequence {
   note: string;
-  messages: { day: number; body: string }[];
+  /** time is "HH:MM" in the sending time zone; without it the message is due when the window opens. */
+  messages: { day: number; body: string; time?: string }[];
 }
 export interface Campaign {
   id: string;
@@ -239,10 +240,16 @@ export interface Settings {
   linkedin_cap_min: number;
   linkedin_cap_max: number;
   linkedin_send_note: boolean;
-  /** "exact": a step due after N days goes N x 24 hours after the last one. "calendar": at the start of the sending window N days later. */
   /** Hours between someone accepting a LinkedIn invitation and the first message going out. */
   linkedin_first_message_hours: number;
-  step_timing: "exact" | "calendar";
+  /** When each email campaign sends, by campaign id. A campaign without one uses the workspace window. */
+  campaign_times: Record<string, { from: string; to: string }>;
+  track_opens: boolean;
+  track_clicks: boolean;
+  /** Take finished, replied, bounced and unsubscribed people out of Instantly to free contact space. */
+  instantly_cleanup: boolean;
+  /** Days to keep someone after their last email before a finished sequence is removed. */
+  cleanup_after_days: number;
   /** Safety controls. The user's choice and responsibility. */
   linkedin_messages_per_day: number;
   linkedin_gap_min: number;

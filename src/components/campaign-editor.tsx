@@ -6,9 +6,11 @@ import { dayFromNow } from "@/lib/time";
 import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Pause, Play, Plus, Save, Trash2 } from "lucide-react";
+import { TimeSelect } from "./select";
 import { ActionButton, Field, Modal, Spinner, useAction, useConfirm } from "./client";
 import { campaignAction, createCampaign, deleteCampaign, saveCampaign } from "@/lib/actions/workspace";
 import { mergeVars } from "@/lib/merge";
+import { zoneLabel } from "@/lib/schedule";
 import type { Campaign, Lead, Settings } from "@/lib/types";
 
 const FIELDS = ["first_name", "company", "hook", "city_or_region", "sector", "code", "sender_signature", "service", "campaign_one_liner", "proof_line"];
@@ -20,6 +22,8 @@ export function CampaignEditor({ initial, mailboxes, settings, sample, issues, c
   const [c, setC] = useState(initial);
   const [step, setStep] = useState(0);
   const [dirty, setDirty] = useState(false);
+  const [times, setTimes] = useState(settings.campaign_times[initial.id] ?? { from: settings.window_start, to: settings.window_end });
+  const changeTimes = (patch: Partial<typeof times>) => { setTimes((t) => ({ ...t, ...patch })); setDirty(true); };
   const { run, pending } = useAction();
   const confirm = useConfirm();
   const router = useRouter();
@@ -41,7 +45,7 @@ export function CampaignEditor({ initial, mailboxes, settings, sample, issues, c
   }
 
   const label = (i: number) => `Email ${i + 1}`;
-  // Where each email lands if the campaign starts today (step timing is set in Settings).
+  // Where each email lands if the campaign starts today.
   const when = (i: number) => (i === 0 ? "start day" : dayFromNow((touches[i].day - touches[0].day) * 1));
   const roles = touches.map((_, i) => (i === 0 ? "Email 1: the first cold email, with a subject line; no links" : `Email ${i + 1}: a follow-up in the same thread, a new angle and a light ask`));
   const written = (steps: { day: number; subject: string; body: string }[], from: number) => {
@@ -56,7 +60,7 @@ export function CampaignEditor({ initial, mailboxes, settings, sample, issues, c
     <div className="space-y-4">
       {canEdit && (
         <div className="glass flex flex-wrap items-center gap-2 p-3">
-          <button className="btn-primary" disabled={pending || !dirty} onClick={() => run(() => saveCampaign(c.id, c), () => setDirty(false))}>{pending ? <Spinner /> : <Save size={14} />} Save changes</button>
+          <button className="btn-primary" disabled={pending || !dirty} onClick={() => run(() => saveCampaign(c.id, c, times), () => setDirty(false))}>{pending ? <Spinner /> : <Save size={14} />} Save changes</button>
           {initial.status !== "draft" && <span className="text-xs text-muted">Saving updates Instantly straight away.</span>}
           {initial.status === "draft" && <ActionButton disabled={dirty} action={() => campaignAction(c.id, "approve")} confirm="Approve this copy and send the campaign to Instantly? No email goes out until you start leads on the board."><Check size={14} /> Approve and sync</ActionButton>}
           {initial.status === "active" && <ActionButton action={() => campaignAction(c.id, "pause")}><Pause size={14} /> Pause</ActionButton>}
@@ -143,6 +147,14 @@ export function CampaignEditor({ initial, mailboxes, settings, sample, issues, c
           </div>
         </Field>
         <Field label="LinkedIn follow-up line" hint="Fills {{proof_line}} for people matched to this service."><input className="input" value={c.proof_line} onChange={(e) => set({ proof_line: e.target.value })} /></Field>
+        <div>
+          <span className="label">Send emails between</span>
+          <div className="grid grid-cols-2 gap-2">
+            <TimeSelect aria-label="Send from" value={times.from} onChange={(from) => changeTimes({ from })} />
+            <TimeSelect aria-label="Send until" value={times.to} onChange={(to) => changeTimes({ to })} />
+          </div>
+          <p className="mt-1 text-xs text-muted">{zoneLabel(settings.timezone)}. Every email in this campaign, follow-ups included, goes in these hours. Instantly spaces them out, so allow at least two hours.</p>
+        </div>
         <Field label="Daily limit for this campaign" hint={`Workspace limit: ${settings.email_daily_limit}`}><input className="input" type="number" min={1} max={100} value={c.daily_limit} onChange={(e) => set({ daily_limit: Number(e.target.value) })} /></Field>
             <div>
               <span className="label">Sending mailboxes (from Instantly)</span>

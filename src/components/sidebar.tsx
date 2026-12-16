@@ -4,14 +4,14 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { Bot, Compass, Inbox, KanbanSquare, BarChart3, CalendarCheck, LayoutDashboard, LogOut, ShieldCheck, Megaphone, Menu, MessageSquare, PlugZap, Radar, Settings, Sparkles, Target, Users, X } from "lucide-react";
+import { Bot, ChartLine, Compass, Contact, Inbox, KanbanSquare, BarChart3, CalendarCheck, LayoutDashboard, LogOut, ShieldCheck, Megaphone, Menu, MessageSquare, PlugZap, Radar, Settings, Sparkles, Target, Users, X } from "lucide-react";
 import { signOut } from "@/lib/actions/auth";
 
 /** Third item: the permission needed to see the link. */
 const GROUPS = [
   { title: "Overview", items: [["/guide", "Guide", Compass], ["/dashboard", "Dashboard", LayoutDashboard], ["/reports", "Reports", BarChart3, "reports.view"], ["/tasks", "My day", CalendarCheck, "leads.edit"]] },
   { title: "Leads", items: [["/lead-generator", "Lead generator", Radar, "leads.bulk"], ["/icp", "Ideal customer", Target, "settings.manage"], ["/generated", "Generated leads", Sparkles, "leads.bulk"], ["/leads", "All leads", Users]] },
-  { title: "Outreach", items: [["/automation", "Automation", KanbanSquare], ["/inbox", "Approvals", Inbox, "replies.draft"], ["/campaigns", "Email campaigns", Megaphone], ["/linkedin-sequence", "LinkedIn messages", MessageSquare], ["/reply-agent", "Master reply agent", Bot, "agent.manage"]] },
+  { title: "Outreach", items: [["/automation", "Automation", KanbanSquare], ["/inbox", "Approvals", Inbox, "replies.draft"], ["/campaigns", "Email campaigns", Megaphone], ["/email-analytics", "Email analytics", ChartLine, "reports.view"], ["/instantly-contacts", "Instantly contacts", Contact, "reports.view"], ["/linkedin-sequence", "LinkedIn messages", MessageSquare], ["/reply-agent", "Master reply agent", Bot, "agent.manage"]] },
   { title: "Workspace", items: [["/accounts", "Accounts", PlugZap, "integrations.manage"], ["/team", "Team and roles", ShieldCheck, "team.manage"], ["/settings", "Settings", Settings, "settings.manage"]] },
 ] as const;
 

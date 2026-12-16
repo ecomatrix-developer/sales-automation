@@ -65,16 +65,20 @@ function offsetMinutes(zone: string, at: Date) {
 }
 
 /**
- * When a step that is "N days later" falls due.
- * exact: N x 24 hours after `from`. calendar: the moment the sending window opens, N days later, in the chosen time zone.
+ * When a step that is "N days later" falls due: at a set clock time in the sending time zone, N days on,
+ * moved to the next sending day if that one is not ticked. `time` defaults to the window opening.
  */
-export function dueAfter(s: Pick<Settings, "step_timing" | "timezone" | "window_start">, days: number, from = new Date()): Date {
+export function dueAfter(s: Pick<Settings, "timezone" | "window_start" | "send_days">, days: number, from = new Date(), time?: string): Date {
   const target = new Date(from.getTime() + days * 86400_000);
-  if (s.step_timing === "calendar") {
-    const [y, mo, d] = new Intl.DateTimeFormat("en-CA", { timeZone: s.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(target).split("-").map(Number);
-    const [h, mi] = s.window_start.split(":").map(Number);
-    const guess = Date.UTC(y, mo - 1, d, h, mi);
+  const [y, mo, d] = new Intl.DateTimeFormat("en-CA", { timeZone: s.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(target).split("-").map(Number);
+  const [h, mi] = (time || s.window_start).split(":").map(Number);
+  const at = (ahead: number) => {
+    const guess = Date.UTC(y, mo - 1, d + ahead, h, mi);
     return new Date(guess - offsetMinutes(s.timezone, new Date(guess)) * 60_000);
+  };
+  for (let ahead = 0; ahead < 7; ahead++) {
+    const candidate = at(ahead);
+    if (s.send_days.includes(local({ ...s, window_end: "" }, candidate).day)) return candidate;
   }
-  return target;
+  return at(0);
 }

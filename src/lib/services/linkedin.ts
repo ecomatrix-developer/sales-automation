@@ -86,7 +86,7 @@ export async function advance(e: Enrollment, lead: Lead, action: NextAction, ext
   });
   await db().update("enrollments", { id: e.id, state: "active" }, {
     step: e.step + 1, stage: action.messageIndex === 0 ? "message_sent" : "followup_sent", chat_id: extra.chatId ?? e.chat_id,
-    next_action_at: next ? dueAfter(await getSettings(), gap).toISOString() : null,
+    next_action_at: next ? dueAfter(await getSettings(), gap, new Date(), next.time).toISOString() : null,
     state: next ? "active" : "completed", retries: 0, last_error: null, last_activity_at: now(),
   });
 }
@@ -270,10 +270,16 @@ async function invite(accountId: string, userId: string, note: string) {
   }
 }
 
-/** First message goes out exactly the number of hours set in Settings after they accept. */
+/**
+ * First message: the number of hours set in Settings after they accept, or, if that message has its own
+ * clock time, the first such time after those hours.
+ */
 export const firstMessageAt = (s: Settings) => {
-  const day = s.linkedin_sequence.messages[0]?.day ?? 0;
-  return new Date(Date.now() + s.linkedin_first_message_hours * 3600_000 + day * 86400_000).toISOString();
+  const first = s.linkedin_sequence.messages[0];
+  const earliest = new Date(Date.now() + s.linkedin_first_message_hours * 3600_000 + (first?.day ?? 0) * 86400_000);
+  if (!first?.time) return earliest.toISOString();
+  const sameDay = dueAfter(s, 0, earliest, first.time);
+  return (sameDay >= earliest ? sameDay : dueAfter(s, 1, earliest, first.time)).toISOString();
 };
 
 /** Stages that only describe the request, so a newer answer may replace them. A reply stage is never overwritten. */

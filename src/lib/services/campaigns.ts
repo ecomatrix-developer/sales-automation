@@ -31,19 +31,23 @@ export function campaignChecks(c: Campaign, s: Settings): string[] {
   return issues;
 }
 
+/** The hours this campaign sends in: its own, or the workspace window. */
+export const sendTimes = (c: Pick<Campaign, "id">, s: Settings) => s.campaign_times[c.id] ?? { from: s.window_start, to: s.window_end };
+
 export function campaignPayload(c: Campaign, s: Settings): CampaignPayload {
+  const tracked = s.track_opens || s.track_clicks;
   return {
     name: c.tracking_name || `${c.code} ${c.name}`,
     campaign_schedule: {
-      schedules: [{ name: "Business hours", timing: { from: s.window_start, to: s.window_end }, days: Object.fromEntries(s.send_days.map((d) => [String(d), true])), timezone: s.timezone }],
+      schedules: [{ name: "Business hours", timing: sendTimes(c, s), days: Object.fromEntries(s.send_days.map((d) => [String(d), true])), timezone: s.timezone }],
     },
     sequences: [{
       steps: c.steps.map((step, i) => ({
         type: "email" as const,
         // Instantly's delay is the wait after this step before the next one.
-        delay: c.steps[i + 1] ? (c.steps[i + 1].day - step.day) * (s.step_timing === "calendar" ? 1 : 24) : 0,
-        // exact: 24 hours per day from the moment this email left. calendar: the next day's sending window.
-        delay_unit: (s.step_timing === "calendar" ? "days" : "hours") as "days" | "hours",
+        delay: c.steps[i + 1] ? c.steps[i + 1].day - step.day : 0,
+        // Counted in days, so follow-ups go in the send window, not 24 hours to the minute after the last one.
+        delay_unit: "days" as const,
         // An empty subject on follow-ups keeps them in the same thread.
         variants: (i === 0 ? c.subjects.filter(Boolean) : [""]).map((subject) => ({
           subject: toInstantly(subject, s, c),
@@ -55,9 +59,10 @@ export function campaignPayload(c: Campaign, s: Settings): CampaignPayload {
     daily_limit: Math.min(c.daily_limit, s.email_daily_limit),
     stop_on_reply: true,
     stop_on_auto_reply: true,
-    text_only: true,
-    open_tracking: false,
-    link_tracking: false,
+    // Opens and clicks can only be counted in HTML email.
+    text_only: !tracked,
+    open_tracking: s.track_opens,
+    link_tracking: s.track_clicks,
     insert_unsubscribe_header: true,
   };
 }

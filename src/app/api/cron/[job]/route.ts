@@ -4,6 +4,7 @@ import { rememberPublicUrl } from "@/lib/core";
 import { runGuardrails, secretMatches, syncCampaignLeads, syncInbox, syncSentEmails } from "@/lib/services/events";
 import { runLinkedin } from "@/lib/services/linkedin";
 import { stepAllRuns } from "@/lib/leadgen/engine";
+import { syncContacts } from "@/lib/services/instantly-leads";
 import { reportError } from "@/lib/services/errors";
 import { recordHeartbeat } from "@/lib/services/readiness";
 
@@ -29,7 +30,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ job:
       const result: Record<string, unknown> = {};
       // Email only. LinkedIn is never polled: reading it on a timer gets accounts restricted.
       if (status.instantly)
-        result.email = await syncInbox().then(() => syncSentEmails()).then(syncCampaignLeads).then((updated) => ({ updated })).catch(async (e: Error) => {
+        result.email = await syncInbox().then(() => syncSentEmails()).then(syncCampaignLeads).then(async (updated) => ({ updated, ...(await syncContacts()) })).catch(async (e: Error) => {
           await reportError({ what: "Email sync failed", message: e.message, where: "/api/cron/sync", link: `${env.appUrl}/accounts` });
           return { error: e.message };
         });

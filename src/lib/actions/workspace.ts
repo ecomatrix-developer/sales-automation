@@ -13,13 +13,14 @@ import { approveCampaign, pauseEverything, resyncCampaigns, setCampaignStatus, s
 import { runLinkedin } from "../services/linkedin";
 import { syncCampaignLeads, syncInbox, syncSentEmails } from "../services/events";
 import { recordHeartbeat } from "../services/readiness";
+import { freeInstantlySpace, syncContacts } from "../services/instantly-leads";
 import { guardrailWarnings } from "../services/replies";
 import { extractText } from "../services/documents";
 import type { Campaign, Channel, Role, Settings } from "../types";
 
 /* --------------------------------------------------------------- Campaigns */
 
-export async function saveCampaign(id: string, patch: Partial<Campaign>) {
+export async function saveCampaign(id: string, patch: Partial<Campaign>, times?: { from: string; to: string }) {
   return run(async () => {
     const user = await requirePermission("campaigns.manage");
     const current = await db().get("campaigns", { id });
@@ -29,7 +30,9 @@ export async function saveCampaign(id: string, patch: Partial<Campaign>) {
     for (const k of keys) if (patch[k] !== undefined) clean[k] = patch[k];
     // The name is fixed once the campaign is approved, so reports and Instantly keep matching.
     if (current.status !== "draft") delete clean.tracking_name;
+    if (times && times.from >= times.to) throw new Error("The send time must start before it ends.");
     await db().update("campaigns", { id }, clean);
+    if (times) await saveSettings({ campaign_times: { ...(await getSettings()).campaign_times, [id]: { from: times.from, to: times.to } } });
     await log(user.name, "campaign.saved", "campaign", id);
     if (!current.instantly_campaign_id) return "Campaign saved.";
     try {
@@ -176,12 +179,12 @@ export async function updateSettings(patch: Partial<Settings>) {
     if (next.nurture_days < 1 || next.nurture_days > 365) throw new Error("Come back to “not now” replies after 1 to 365 days.");
     if (next.email_after_linkedin_days < 0 || next.email_after_linkedin_days > 30) throw new Error("The wait after a LinkedIn invite must be 0 to 30 days.");
     if (!(next.linkedin_first_message_hours >= 0 && next.linkedin_first_message_hours <= 168)) throw new Error("Hours before the first LinkedIn message must be 0 to 168.");
-    if (next.step_timing !== "exact" && next.step_timing !== "calendar") throw new Error("Choose how a day between steps is counted.");
+    if (!(next.cleanup_after_days >= 0 && next.cleanup_after_days <= 30)) throw new Error("Keep finished contacts for 0 to 30 days.");
     const { sending_paused: _ignored, ...rest } = patch;
     await saveSettings(rest);
     await log(user.name, "settings.saved", "workspace", null, Object.keys(rest).join(", "));
     if ("email_daily_limit" in rest && rest.email_daily_limit !== previous.email_daily_limit) await log(user.name, "limit.changed", "workspace", null, `Daily email limit ${previous.email_daily_limit} to ${rest.email_daily_limit}`);
-    const affectsEmail = ["window_start", "window_end", "send_days", "timezone", "step_timing", "email_daily_limit", "owner_name"] as const;
+    const affectsEmail = ["window_start", "window_end", "send_days", "timezone", "email_daily_limit", "owner_name", "track_opens", "track_clicks"] as const;
     const changed = affectsEmail.some((k) => k in rest && JSON.stringify(rest[k]) !== JSON.stringify(previous[k]));
     const failed = changed ? await resyncCampaigns(user.name) : [];
     return failed.length ? `Saved. Instantly was not updated for ${failed.join("; ")}` : "Settings saved.";
@@ -209,10 +212,24 @@ export async function runNow() {
     const status = integrationStatus();
     const problems: string[] = [];
     const attempt = async <T,>(label: string, job: () => Promise<T>) => job().catch((e: Error) => void problems.push(`${label}: ${e.message}`));
-    if (status.instantly) await attempt("Email", () => syncInbox().then(() => syncSentEmails()).then(syncCampaignLeads));
+    if (status.instantly) await attempt("Email", () => syncInbox().then(() => syncSentEmails()).then(syncCampaignLeads).then(syncContacts));
     const linkedin = status.unipile ? await attempt("LinkedIn sending", runLinkedin) : undefined;
     const sent = linkedin && "sent" in linkedin ? `${linkedin.sent} LinkedIn action(s) sent.` : linkedin && "skipped" in linkedin ? `LinkedIn: ${linkedin.skipped}.` : "";
     return [problems.length ? problems.join("; ") : "Checked for replies and updates.", sent].filter(Boolean).join(" ");
+  });
+}
+
+/* -------------------------------------------------------- Instantly contacts */
+
+export async function freeInstantly(leadId?: string) {
+  return run(async () => {
+    const user = await requirePermission("campaigns.manage");
+    if (isDemo) return "Demo mode never contacts anyone.";
+    // Replies first, so nobody is removed with their answer still unread here.
+    await syncInbox().then(() => syncSentEmails());
+    const { removed, failed } = await freeInstantlySpace(user.name, leadId ? [leadId] : undefined);
+    if (failed) throw new Error(`Removed ${removed}. Instantly refused ${failed}; they will be tried again.`);
+    return removed ? `${removed} contact(s) removed from Instantly.` : "Nobody is ready to be removed yet.";
   });
 }
 

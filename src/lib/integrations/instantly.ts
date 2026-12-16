@@ -83,7 +83,14 @@ export interface InstantlyLead {
   /** 1 active, 2 paused, 3 completed, -1 bounced, -2 unsubscribed, -3 skipped */
   status?: number;
   email_reply_count?: number;
+  email_open_count?: number;
+  email_click_count?: number;
+  campaign?: string | null;
+  list_id?: string | null;
   timestamp_last_contact?: string | null;
+  timestamp_last_open?: string | null;
+  timestamp_last_click?: string | null;
+  timestamp_last_reply?: string | null;
   payload?: Record<string, string> | null;
 }
 
@@ -91,6 +98,52 @@ export interface InstantlyVerification {
   email: string;
   verification_status: "pending" | "verified" | "invalid";
   catch_all?: boolean | "pending";
+}
+
+/** Totals for a date range, or for one campaign. */
+export interface EmailTotals {
+  emails_sent_count: number;
+  contacted_count: number;
+  open_count_unique: number;
+  link_click_count_unique: number;
+  reply_count_unique: number;
+  bounced_count: number;
+  unsubscribed_count: number;
+}
+export interface CampaignTotals extends EmailTotals {
+  campaign_id: string;
+  campaign_name: string;
+  leads_count: number;
+  completed_count: number;
+}
+export interface DayTotals {
+  date: string;
+  sent: number;
+  contacted: number;
+  unique_opened: number;
+  unique_replies: number;
+  unique_clicks: number;
+}
+export interface MailboxDay extends DayTotals {
+  email_account: string;
+  bounced: number;
+}
+export interface StepTotals {
+  step: string | number | null;
+  variant: string | number | null;
+  sent: number;
+  unique_opened: number;
+  unique_replies: number;
+  unique_clicks: number;
+}
+export interface WarmupTotals {
+  sent?: number;
+  landed_inbox?: number;
+  landed_spam?: number;
+  health_score?: number;
+}
+export interface PlanDetails {
+  subscriptions?: { outreach?: { plan_name?: string; total_lead_limit?: number; current_lead_count?: number } };
 }
 
 export interface CampaignPayload {
@@ -131,6 +184,17 @@ export const instantly = {
       skip_if_in_campaign: true,
     }),
   deleteLead: (id: string) => call("DELETE", `/leads/${id}`),
+  getLead: (id: string) => call<InstantlyLead>("GET", `/leads/${id}`),
+  planDetails: () => call<PlanDetails>("GET", "/workspace-billing/plan-details"),
+  overview: (from: string, to: string) => call<EmailTotals>("GET", `/campaigns/analytics/overview?start_date=${from}&end_date=${to}`),
+  allCampaignTotals: (from: string, to: string) => call<CampaignTotals[]>("GET", `/campaigns/analytics?start_date=${from}&end_date=${to}`),
+  dailyTotals: (from: string, to: string) => call<DayTotals[]>("GET", `/campaigns/analytics/daily?start_date=${from}&end_date=${to}`),
+  stepTotals: (campaignId: string) => call<StepTotals[]>("GET", `/campaigns/analytics/steps?campaign_id=${encodeURIComponent(campaignId)}`),
+  /** Instantly refuses a large request without the mailbox filter. */
+  mailboxDaily: (email: string, from: string, to: string) =>
+    call<MailboxDay[]>("GET", `/accounts/analytics/daily?emails=${encodeURIComponent(email)}&start_date=${from}&end_date=${to}`),
+  /** Where warm-up mail landed: the only inbox-or-spam figure Instantly measures without a placement test. */
+  warmupTotals: (emails: string[]) => call<{ aggregate_data?: Record<string, WarmupTotals> }>("POST", "/accounts/warmup-analytics", { emails }),
   deleteLeads: (campaign_id: string, ids: string[]) => call<{ count: number }>("DELETE", "/leads", { campaign_id, ids }),
   /** Sent and received mail, newest first. Pass a lead's address to see only theirs. Limited to 20 calls a minute. */
   listEmails: (lead?: string) => call<{ items: InstantlyEmail[] }>("GET", `/emails?limit=100${lead ? `&lead=${encodeURIComponent(lead)}` : ""}`),

@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { Check, Plus, Save, Trash2 } from "lucide-react";
 import { Field, Spinner, useAction, useConfirm } from "./client";
-import { Select } from "./select";
+import { Select, TimeSelect } from "./select";
+import { zoneLabel } from "@/lib/schedule";
 import { saveSequence } from "@/lib/actions/leadgen";
 import { mergeVars, serviceFor } from "@/lib/merge";
 import { AiWriter } from "./ai-writer";
@@ -45,7 +46,7 @@ export function SequenceEditor({ settings, campaigns, samples, canEdit }: { sett
     setSeq(next);
     setDirty(true);
   };
-  const update = (patch: { day?: number; body?: string }) =>
+  const update = (patch: { day?: number; body?: string; time?: string }) =>
     change(index === 0 ? { ...seq, note: patch.body ?? seq.note } : { ...seq, messages: seq.messages.map((m, i) => (i === index - 1 ? { ...m, ...patch } : m)) });
   const save = (approve: boolean) => run(() => saveSequence(seq, approve), () => setDirty(false));
 
@@ -76,6 +77,19 @@ export function SequenceEditor({ settings, campaigns, samples, canEdit }: { sett
           {index > 1 && (
             <div className="mb-2 w-60"><Field label={`Days after accept (≈ ${when(index)})`}><input className="input" type="number" min={1} value={current.day} onChange={(e) => update({ day: Number(e.target.value) })} /></Field></div>
           )}
+          {index > 0 && (() => {
+            const time = seq.messages[index - 1]?.time;
+            return (
+              <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={Boolean(time)} onChange={(e) => update({ time: e.target.checked ? "10:00" : undefined })} />
+                  Send at a set time
+                </label>
+                {time && <span className="w-40"><TimeSelect aria-label="Send time" value={time} onChange={(t) => update({ time: t })} /></span>}
+                <span className="text-xs text-muted">{time ? `${zoneLabel(settings.timezone)}. Keep it between ${settings.window_start} and ${settings.window_end}, or it waits for the window.` : index === 1 ? "Off: it follows the hours-after-accept setting." : "Off: it is due when the sending window opens."}</span>
+              </div>
+            );
+          })()}
           <textarea className="input min-h-64 font-mono !text-[13px] leading-relaxed" value={current.body} onChange={(e) => update({ body: e.target.value })} aria-label={label(index)} />
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
             {index === 0 ? (

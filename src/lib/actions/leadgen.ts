@@ -143,7 +143,10 @@ export async function saveSequence(sequence: LinkedinSequence, approve: boolean)
     const user = await requirePermission("campaigns.manage");
     const note = String(sequence.note).slice(0, 600);
     if (note.length > 300) throw new Error("The connection note is over 300 characters.");
-    const messages = sequence.messages.slice(0, 6).map((m, i) => ({ day: i === 0 ? 0 : between(m.day, 1, 60, 7), body: String(m.body).trim().slice(0, 2000) }));
+    const messages = sequence.messages.slice(0, 6).map((m, i) => ({
+      day: i === 0 ? 0 : between(m.day, 1, 60, 7), body: String(m.body).trim().slice(0, 2000),
+      ...(/^([01]\d|2[0-3]):[0-5]\d$/.test(m.time ?? "") ? { time: m.time } : {}),
+    }));
     if (!messages.length || messages.some((m) => !m.body)) throw new Error("Every message needs some text.");
     // Any edit needs approval again, so nothing unreviewed is ever sent.
     await saveSettings({ linkedin_sequence: { note, messages }, linkedin_sequence_approved: approve });

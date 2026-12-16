@@ -3,6 +3,7 @@ import { db } from "../db";
 import { getSettings, render } from "../core";
 import { mergeVars, serviceFor } from "../merge";
 import { dueAfter } from "../schedule";
+import { sendTimes } from "./campaigns";
 import type { Enrollment, Lead } from "../types";
 
 export type StepStatus = "sent" | "scheduled" | "waiting" | "later" | "stopped";
@@ -29,18 +30,20 @@ export async function sequencesFor(lead: Lead, enrollments: Enrollment[]): Promi
       const vars = mergeVars(lead, c, settings);
       const subject = render(c.subjects[0] ?? "", vars);
       const sent = messages.filter((m) => m.channel === "email" && m.author === "sequence");
-      let anchor: Date | null = null;
+      const schedule = { ...settings, window_start: sendTimes(c, settings).from };
+      let prev: Date | null = null;
+      let prevDay = c.steps[0]?.day ?? 0;
       return [{
         channel: "email" as const,
         title: `Email sequence: ${c.name}`,
         steps: c.steps.map((s, i) => {
           const done = i < e.step;
           const real = sent[i]?.created_at ?? null;
-          if (real && !anchor) anchor = new Date(real);
           let date: string | null = real;
-          let status: StepStatus = done ? "sent" : stopped ? "stopped" : anchor ? "scheduled" : e.stage === "ready" ? "later" : "waiting";
-          if (!done && anchor) date = dueAfter(settings, s.day - (c.steps[0]?.day ?? 0), anchor).toISOString();
-          if (!done && !anchor && e.stage === "ready") status = "later";
+          const status: StepStatus = done ? "sent" : stopped ? "stopped" : prev ? "scheduled" : e.stage === "ready" ? "later" : "waiting";
+          if (!done && prev) date = dueAfter(schedule, Math.max(1, s.day - prevDay), prev).toISOString();
+          prev = date ? new Date(date) : prev;
+          prevDay = s.day;
           return { label: `Email ${i + 1}`, when: i === 0 ? "First" : `Day ${s.day}`, subject: i === 0 ? subject : `Re: ${subject}`, body: render(s.body, vars), sent: done, status, date, expected: !done && Boolean(date) };
         }),
       }];
@@ -62,7 +65,7 @@ export async function sequencesFor(lead: Lead, enrollments: Enrollment[]): Promi
       let status: StepStatus = done ? "sent" : stopped ? "stopped" : !accepted ? "waiting" : "scheduled";
       if (!done && !real) {
         if (i === 0 && accepted && e.next_action_at) date = e.next_action_at;
-        else if (i > 0 && prev) date = dueAfter(settings, Math.max(1, m.day - prevDay), prev).toISOString();
+        else if (i > 0 && prev) date = dueAfter(settings, Math.max(1, m.day - prevDay), prev, m.time).toISOString();
       }
       if (!done && status === "waiting") date = null;
       prev = date ? new Date(date) : prev;

@@ -5,6 +5,7 @@ import { getSettings, log, now, suppress, suppressionReason } from "../core";
 import { mergeVars } from "../merge";
 import { instantly } from "../integrations/instantly";
 import { firstMessageAt } from "./linkedin";
+import { removalReason, saveStats } from "./email-stats";
 import { PROGRESS_STAGES, stagesFor, type Channel, type Enrollment, type Lead, type Stage } from "../types";
 
 export interface Outcome {
@@ -166,7 +167,10 @@ export async function stopSequences(leadId: string) {
   for (const e of list) {
     if (e.channel === "email" && e.external_id && !isDemo) {
       try {
+        // Keep their numbers, then free the place in Instantly.
+        await instantly.getLead(e.external_id).then(async (l) => saveStats([l], new Map([[l.id, removalReason(l, await getSettings(), true)!]]))).catch(() => undefined);
         await instantly.deleteLead(e.external_id);
+        await db().update("enrollments", { id: e.id }, { external_id: null });
       } catch (err) {
         await log("system", "instantly.stop_failed", "lead", leadId, (err as Error).message);
       }
